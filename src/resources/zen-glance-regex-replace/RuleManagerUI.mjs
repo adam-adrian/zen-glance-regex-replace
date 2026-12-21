@@ -58,19 +58,24 @@ export class RuleManagerUI {
 
   #instanceId = createRuleId();
   #rules = [];
+  #expandedIds = new Set();
   #testUrl = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
   #saveTimer = null;
   #testerTimer = null;
   #destroyed = false;
+  #testerOpen = false;
   #ioOpen = false;
 
   #rootEl = null;
   #statusEl = null;
   #remoteBannerEl = null;
   #rulesListEl = null;
+  #testerToggleBtn = null;
+  #testerDrawerEl = null;
   #testerInputEl = null;
   #testerOutputEl = null;
   #testerMetaEl = null;
+  #ioToggleBtn = null;
   #ioDrawerEl = null;
   #ioTextareaEl = null;
   #ioStatusEl = null;
@@ -120,7 +125,9 @@ export class RuleManagerUI {
 
     this.#buildShell();
     this.#renderRules();
-    this.#evaluateTester();
+    if (this.#testerOpen) {
+      this.#evaluateTester();
+    }
 
     this.#observer = {
       observe: (_subject, topic, data) => {
@@ -136,7 +143,9 @@ export class RuleManagerUI {
 
         if (payload.reason === "prefs") {
           this.#syncPrefInputs();
-          this.#evaluateTester();
+          if (this.#testerOpen) {
+            this.#evaluateTester();
+          }
           return;
         }
         if (payload.reason === "rules") {
@@ -207,7 +216,9 @@ export class RuleManagerUI {
     this.#hideRemoteBanner();
     this.#rules = normalizeRules(this.#store.rules);
     this.#renderRules();
-    this.#evaluateTester();
+    if (this.#testerOpen) {
+      this.#evaluateTester();
+    }
     if (this.#ioOpen && this.#ioTextareaEl) {
       this.#ioTextareaEl.value = exportRulesJson(this.#rules);
     }
@@ -311,68 +322,7 @@ export class RuleManagerUI {
     );
     root.append(this.#remoteBannerEl);
 
-    // Live URL Tester
-    const tester = h(doc, "section", { className: "zgr-card zgr-tester" });
-    const testerHead = h(doc, "div", { className: "zgr-section-head" }, [
-      h(doc, "span", { className: "zgr-section-title", textContent: "Live URL Tester" }),
-      this.#getActiveTabUrl
-        ? (() => {
-            const btn = h(doc, "button", {
-              type: "button",
-              className: "zgr-btn zgr-btn-ghost zgr-btn-xs",
-              textContent: "Use Active Tab URL",
-            });
-            btn.addEventListener("click", () => {
-              const active = this.#safeGetActiveTabUrl();
-              if (active) {
-                this.#testUrl = active;
-                this.#testerInputEl.value = active;
-                this.#evaluateTester();
-              }
-            });
-            return btn;
-          })()
-        : null,
-    ]);
-
-    this.#testerInputEl = h(doc, "input", {
-      type: "text",
-      className: "zgr-input zgr-mono",
-      value: this.#testUrl,
-      placeholder: "Paste any URL to test against your rules...",
-      spellcheck: "false",
-    });
-    this.#testerInputEl.addEventListener("input", () => {
-      this.#testUrl = this.#testerInputEl.value;
-      this.#scheduleTester();
-    });
-
-    const testerOutRow = h(doc, "div", { className: "zgr-tester-output-row" });
-    this.#testerOutputEl = h(doc, "div", { className: "zgr-tester-output zgr-mono" });
-    const copyResultBtn = h(doc, "button", {
-      type: "button",
-      className: "zgr-btn zgr-btn-ghost zgr-btn-xs",
-      textContent: "Copy",
-    });
-    copyResultBtn.addEventListener("click", () => {
-      const text = this.#testerOutputEl?.textContent || "";
-      if (text) {
-        this.#copyText(text);
-        copyResultBtn.textContent = "Copied";
-        this.#win.setTimeout(() => {
-          if (!this.#destroyed) {
-            copyResultBtn.textContent = "Copy";
-          }
-        }, 1200);
-      }
-    });
-    testerOutRow.append(this.#testerOutputEl, copyResultBtn);
-
-    this.#testerMetaEl = h(doc, "div", { className: "zgr-tester-meta" });
-    tester.append(testerHead, this.#testerInputEl, testerOutRow, this.#testerMetaEl);
-    root.append(tester);
-
-    // Toolbar
+    // Primary Toolbar
     const toolbar = h(doc, "div", { className: "zgr-toolbar" });
     const toolbarLeft = h(doc, "div", { className: "zgr-toolbar-group" });
 
@@ -388,7 +338,7 @@ export class RuleManagerUI {
       title: "Add a built-in example rule",
     });
     presetSelect.append(
-      h(doc, "option", { value: "", textContent: "+ Add Preset…" })
+      h(doc, "option", { value: "", textContent: "+ Preset…" })
     );
     for (const preset of RULE_PRESETS) {
       presetSelect.append(
@@ -418,26 +368,121 @@ export class RuleManagerUI {
       toolbarRight.append(this.#statusEl);
     }
 
-    const ioBtn = h(doc, "button", {
+    this.#testerToggleBtn = h(doc, "button", {
+      type: "button",
+      className: "zgr-btn zgr-btn-secondary",
+      textContent: "Test URL",
+    });
+    this.#testerToggleBtn.addEventListener("click", () => this.#toggleTesterDrawer());
+
+    this.#ioToggleBtn = h(doc, "button", {
       type: "button",
       className: "zgr-btn zgr-btn-secondary",
       textContent: "Import / Export",
     });
-    ioBtn.addEventListener("click", () => this.#toggleIoDrawer());
-    toolbarRight.append(ioBtn);
+    this.#ioToggleBtn.addEventListener("click", () => this.#toggleIoDrawer());
 
+    toolbarRight.append(this.#testerToggleBtn, this.#ioToggleBtn);
     toolbar.append(toolbarLeft, toolbarRight);
     root.append(toolbar);
 
-    // Collapsible Import / Export drawer
+    // Collapsible URL Tester Drawer
+    this.#testerDrawerEl = this.#buildTesterDrawer();
+    root.append(this.#testerDrawerEl);
+
+    // Collapsible Import / Export Drawer
     this.#ioDrawerEl = this.#buildIoDrawer();
     root.append(this.#ioDrawerEl);
 
-    // Rules list
+    // Rules list (primary focus)
     this.#rulesListEl = h(doc, "div", { className: "zgr-rules-list" });
     root.append(this.#rulesListEl);
 
     this.#container.append(root);
+  }
+
+  #buildTesterDrawer() {
+    const doc = this.#doc;
+    const tester = h(doc, "section", {
+      className: "zgr-card zgr-tester",
+      hidden: "hidden",
+    });
+
+    const testerHead = h(doc, "div", { className: "zgr-section-head" }, [
+      h(doc, "span", { className: "zgr-section-title", textContent: "Test URL" }),
+      this.#getActiveTabUrl
+        ? (() => {
+            const btn = h(doc, "button", {
+              type: "button",
+              className: "zgr-btn zgr-btn-ghost zgr-btn-xs",
+              textContent: "Use Active Tab",
+            });
+            btn.addEventListener("click", () => {
+              const active = this.#safeGetActiveTabUrl();
+              if (active) {
+                this.#testUrl = active;
+                this.#testerInputEl.value = active;
+                this.#evaluateTester();
+              }
+            });
+            return btn;
+          })()
+        : null,
+    ]);
+
+    this.#testerInputEl = h(doc, "input", {
+      type: "text",
+      className: "zgr-input zgr-mono",
+      value: this.#testUrl,
+      placeholder: "Paste a URL to test against your active rules…",
+      spellcheck: "false",
+    });
+    this.#testerInputEl.addEventListener("input", () => {
+      this.#testUrl = this.#testerInputEl.value;
+      this.#scheduleTester();
+    });
+
+    const resultHeader = h(doc, "div", { className: "zgr-section-head" }, [
+      h(doc, "span", { className: "zgr-section-title", textContent: "Result" }),
+      (this.#testerMetaEl = h(doc, "div", { className: "zgr-tester-meta" })),
+    ]);
+
+    const testerOutRow = h(doc, "div", { className: "zgr-tester-output-row" });
+    this.#testerOutputEl = h(doc, "div", { className: "zgr-tester-output zgr-mono" });
+    const copyResultBtn = h(doc, "button", {
+      type: "button",
+      className: "zgr-btn zgr-btn-ghost zgr-btn-xs",
+      textContent: "Copy",
+    });
+    copyResultBtn.addEventListener("click", () => {
+      const text = this.#testerOutputEl?.textContent || "";
+      if (text) {
+        this.#copyText(text);
+        copyResultBtn.textContent = "Copied";
+        this.#win.setTimeout(() => {
+          if (!this.#destroyed) {
+            copyResultBtn.textContent = "Copy";
+          }
+        }, 1200);
+      }
+    });
+    testerOutRow.append(this.#testerOutputEl, copyResultBtn);
+
+    tester.append(testerHead, this.#testerInputEl, resultHeader, testerOutRow);
+    return tester;
+  }
+
+  #toggleTesterDrawer() {
+    this.#testerOpen = !this.#testerOpen;
+    this.#testerToggleBtn?.classList.toggle("is-active", this.#testerOpen);
+    if (this.#testerOpen) {
+      this.#testerDrawerEl.removeAttribute("hidden");
+      this.#evaluateTester();
+      this.#testerInputEl?.focus();
+    } else {
+      this.#testerDrawerEl.setAttribute("hidden", "hidden");
+      this.#clearTesterHighlights();
+    }
   }
 
   #makePrefCheckbox(key, labelText, getter, setter) {
@@ -446,7 +491,9 @@ export class RuleManagerUI {
     const input = h(doc, "input", { type: "checkbox", checked: getter() });
     input.addEventListener("change", () => {
       setter(input.checked);
-      this.#evaluateTester();
+      if (this.#testerOpen) {
+        this.#evaluateTester();
+      }
     });
     this.#prefInputs[key] = { input, getter };
     label.append(input, h(doc, "span", { textContent: labelText }));
@@ -557,6 +604,7 @@ export class RuleManagerUI {
 
   #toggleIoDrawer() {
     this.#ioOpen = !this.#ioOpen;
+    this.#ioToggleBtn?.classList.toggle("is-active", this.#ioOpen);
     if (this.#ioOpen) {
       this.#ioDrawerEl.removeAttribute("hidden");
       this.#ioTextareaEl.value = exportRulesJson(this.#rules);
@@ -582,6 +630,7 @@ export class RuleManagerUI {
     }
     if (replaceAll) {
       this.#rules = res.rules;
+      this.#expandedIds.clear();
       this.#onRulesMutated({ rerender: true, immediate: true });
       this.#setIoStatus(`Replaced with ${res.rules.length} rule(s).`, false);
       return;
@@ -621,7 +670,6 @@ export class RuleManagerUI {
       console.warn("Zen Glance Regex Replace: filepicker fallback", e);
     }
 
-    // Fallback if nsIFilePicker is unavailable
     const doc = this.#doc;
     const blob = new this.#win.Blob([json], { type: "application/json" });
     const url = this.#win.URL.createObjectURL(blob);
@@ -647,8 +695,9 @@ export class RuleManagerUI {
   }
 
   #addBlankRule() {
+    const id = createRuleId();
     this.#rules.push({
-      id: createRuleId(),
+      id,
       name: "",
       pattern: "",
       replacement: "",
@@ -656,9 +705,9 @@ export class RuleManagerUI {
       enabled: true,
       stopOnMatch: true,
     });
+    this.#expandedIds.add(id);
     this.#onRulesMutated({ rerender: true, immediate: true });
-    const added = this.#rules[this.#rules.length - 1];
-    const refs = this.#ruleCardRefs.get(added.id);
+    const refs = this.#ruleCardRefs.get(id);
     refs?.patternInput?.focus();
   }
 
@@ -670,7 +719,7 @@ export class RuleManagerUI {
     if (this.#rules.length === 0) {
       const empty = h(doc, "div", { className: "zgr-empty" }, [
         h(doc, "p", {
-          textContent: "No regex rules yet. Add a blank rule or pick a preset to get started.",
+          textContent: "No regex rules yet. Add a rule or pick a preset to rewrite Glance URLs.",
         }),
         h(doc, "div", { className: "zgr-empty-actions" }, [
           (() => {
@@ -711,8 +760,15 @@ export class RuleManagerUI {
 
   #buildRuleCard(rule, index) {
     const doc = this.#doc;
+    const compiledInitial = compileRule(rule);
+    const isInvalidInitial = rule.pattern.length > 0 && !compiledInitial.ok;
+    if (isInvalidInitial) {
+      this.#expandedIds.add(rule.id);
+    }
+    const isExpanded = this.#expandedIds.has(rule.id);
+
     const card = h(doc, "div", {
-      className: `zgr-rule-card${rule.enabled ? "" : " is-disabled"}`,
+      className: `zgr-rule-card${rule.enabled ? "" : " is-disabled"}${isExpanded ? " is-expanded" : ""}`,
     });
 
     const enabledToggle = h(doc, "input", {
@@ -727,30 +783,46 @@ export class RuleManagerUI {
       this.#onRulesMutated({ rerender: false, immediate: true });
     });
 
-    const nameInput = h(doc, "input", {
-      type: "text",
-      className: "zgr-input zgr-rule-name",
-      value: rule.name,
-      placeholder: `Rule #${index + 1} (optional name)`,
-    });
-    nameInput.addEventListener("input", () => {
-      rule.name = nameInput.value;
-      this.#onRulesMutated({ rerender: false, immediate: false });
-    });
+    const titleText = rule.name.trim() || `Rule #${index + 1}`;
+    const previewText = rule.pattern
+      ? `${rule.pattern}  →  ${rule.replacement || "(empty)"}`
+      : "Empty pattern — click Edit to configure";
 
-    const stopLabel = h(doc, "label", {
-      className: "zgr-check-label zgr-stop-label",
-      title: "Stop evaluating subsequent rules once this rule matches",
+    const summaryTitleEl = h(doc, "span", {
+      className: "zgr-summary-title",
+      textContent: titleText,
     });
-    const stopInput = h(doc, "input", {
-      type: "checkbox",
-      checked: rule.stopOnMatch,
+    const summaryPreviewEl = h(doc, "span", {
+      className: "zgr-summary-preview zgr-mono",
+      textContent: previewText,
     });
-    stopInput.addEventListener("change", () => {
-      rule.stopOnMatch = stopInput.checked;
-      this.#onRulesMutated({ rerender: false, immediate: true });
+    const badgeEl = h(doc, "span", { className: "zgr-pill zgr-rule-badge", hidden: "hidden" });
+
+    const summaryText = h(doc, "div", { className: "zgr-summary-main" }, [
+      h(doc, "div", { className: "zgr-summary-heading" }, [summaryTitleEl, badgeEl]),
+      isExpanded ? null : summaryPreviewEl,
+    ]);
+
+    const toggleExpand = () => {
+      if (this.#expandedIds.has(rule.id)) {
+        this.#expandedIds.delete(rule.id);
+      } else {
+        this.#expandedIds.add(rule.id);
+      }
+      this.#renderRules();
+      if (this.#testerOpen) {
+        this.#evaluateTester();
+      }
+    };
+
+    summaryText.addEventListener("click", toggleExpand);
+
+    const editBtn = h(doc, "button", {
+      type: "button",
+      className: "zgr-btn zgr-btn-ghost zgr-btn-xs",
+      textContent: isExpanded ? "Done" : "Edit",
     });
-    stopLabel.append(stopInput, h(doc, "span", { textContent: "Stop" }));
+    editBtn.addEventListener("click", toggleExpand);
 
     const upBtn = h(doc, "button", {
       type: "button",
@@ -770,21 +842,6 @@ export class RuleManagerUI {
     });
     downBtn.addEventListener("click", () => this.#moveRule(index, 1));
 
-    const dupBtn = h(doc, "button", {
-      type: "button",
-      className: "zgr-btn zgr-btn-ghost zgr-btn-icon",
-      textContent: "⧉",
-      title: "Duplicate rule",
-    });
-    dupBtn.addEventListener("click", () => {
-      this.#rules.splice(index + 1, 0, {
-        ...rule,
-        id: createRuleId(),
-        name: rule.name ? `${rule.name} (copy)` : "",
-      });
-      this.#onRulesMutated({ rerender: true, immediate: true });
-    });
-
     const delBtn = h(doc, "button", {
       type: "button",
       className: "zgr-btn zgr-btn-ghost zgr-btn-icon zgr-btn-danger",
@@ -792,102 +849,158 @@ export class RuleManagerUI {
       title: "Delete rule",
     });
     delBtn.addEventListener("click", () => {
+      this.#expandedIds.delete(rule.id);
       this.#rules.splice(index, 1);
       this.#onRulesMutated({ rerender: true, immediate: true });
     });
 
-    const topRow = h(doc, "div", { className: "zgr-rule-top" }, [
+    const summaryRow = h(doc, "div", { className: "zgr-rule-summary" }, [
       enabledToggle,
-      nameInput,
-      stopLabel,
-      upBtn,
-      downBtn,
-      dupBtn,
-      delBtn,
+      summaryText,
+      h(doc, "div", { className: "zgr-rule-actions" }, [editBtn, upBtn, downBtn, delBtn]),
     ]);
+    card.append(summaryRow);
 
-    const patternInput = h(doc, "input", {
-      type: "text",
-      className: "zgr-input zgr-mono",
-      value: rule.pattern,
-      placeholder: "^https?://example\\.com/(.*)$",
-      spellcheck: "false",
-    });
+    let patternInput = null;
+    if (isExpanded) {
+      const nameInput = h(doc, "input", {
+        type: "text",
+        className: "zgr-input",
+        value: rule.name,
+        placeholder: `Rule #${index + 1} (optional name)`,
+      });
+      nameInput.addEventListener("input", () => {
+        rule.name = nameInput.value;
+        summaryTitleEl.textContent = rule.name.trim() || `Rule #${index + 1}`;
+        this.#onRulesMutated({ rerender: false, immediate: false });
+      });
 
-    const flagsInput = h(doc, "input", {
-      type: "text",
-      className: "zgr-input zgr-mono zgr-flags-input",
-      value: rule.flags,
-      placeholder: "i",
-      maxlength: "6",
-      spellcheck: "false",
-      title: "Allowed flags: i, g, m, s, u",
-    });
+      patternInput = h(doc, "input", {
+        type: "text",
+        className: "zgr-input zgr-mono",
+        value: rule.pattern,
+        placeholder: "^https?://example\\.com/(.*)$",
+        spellcheck: "false",
+      });
 
-    const replaceInput = h(doc, "input", {
-      type: "text",
-      className: "zgr-input zgr-mono",
-      value: rule.replacement,
-      placeholder: "https://target.example/$1",
-      spellcheck: "false",
-    });
+      const flagsInput = h(doc, "input", {
+        type: "text",
+        className: "zgr-input zgr-mono zgr-flags-input",
+        value: rule.flags,
+        placeholder: "i",
+        maxlength: "6",
+        spellcheck: "false",
+        title: "Allowed flags: i, g, m, s, u",
+      });
 
-    const errorEl = h(doc, "div", { className: "zgr-rule-feedback" });
+      const replaceInput = h(doc, "input", {
+        type: "text",
+        className: "zgr-input zgr-mono",
+        value: rule.replacement,
+        placeholder: "https://target.example/$1",
+        spellcheck: "false",
+      });
 
-    const syncValidation = () => {
-      const compiled = compileRule(rule);
-      if (!rule.pattern) {
-        card.classList.remove("has-error");
-        errorEl.textContent = "";
-      } else if (!compiled.ok) {
-        card.classList.add("has-error");
-        errorEl.textContent = compiled.error;
-        errorEl.className = "zgr-rule-feedback is-error";
-      } else {
-        card.classList.remove("has-error");
-        errorEl.textContent = "";
-        errorEl.className = "zgr-rule-feedback";
-      }
-    };
+      const errorEl = h(doc, "div", { className: "zgr-rule-feedback is-error" });
 
-    patternInput.addEventListener("input", () => {
-      rule.pattern = patternInput.value;
+      const syncValidation = () => {
+        const compiled = compileRule(rule);
+        if (!rule.pattern) {
+          card.classList.remove("has-error");
+          errorEl.textContent = "";
+        } else if (!compiled.ok) {
+          card.classList.add("has-error");
+          errorEl.textContent = compiled.error;
+        } else {
+          card.classList.remove("has-error");
+          errorEl.textContent = "";
+        }
+      };
+
+      patternInput.addEventListener("input", () => {
+        rule.pattern = patternInput.value;
+        syncValidation();
+        this.#onRulesMutated({ rerender: false, immediate: false });
+      });
+
+      flagsInput.addEventListener("input", () => {
+        rule.flags = sanitizeFlags(flagsInput.value);
+        syncValidation();
+        this.#onRulesMutated({ rerender: false, immediate: false });
+      });
+      flagsInput.addEventListener("blur", () => {
+        flagsInput.value = rule.flags;
+      });
+
+      replaceInput.addEventListener("input", () => {
+        rule.replacement = replaceInput.value;
+        this.#onRulesMutated({ rerender: false, immediate: false });
+      });
+
+      const stopLabel = h(doc, "label", {
+        className: "zgr-check-label",
+      });
+      const stopInput = h(doc, "input", {
+        type: "checkbox",
+        checked: rule.stopOnMatch,
+      });
+      stopInput.addEventListener("change", () => {
+        rule.stopOnMatch = stopInput.checked;
+        this.#onRulesMutated({ rerender: false, immediate: true });
+      });
+      stopLabel.append(
+        stopInput,
+        h(doc, "span", { textContent: "Stop running later rules if this matches" })
+      );
+
+      const dupBtn = h(doc, "button", {
+        type: "button",
+        className: "zgr-btn zgr-btn-secondary zgr-btn-xs",
+        textContent: "Duplicate",
+      });
+      dupBtn.addEventListener("click", () => {
+        const dupId = createRuleId();
+        this.#rules.splice(index + 1, 0, {
+          ...rule,
+          id: dupId,
+          name: rule.name ? `${rule.name} (copy)` : "",
+        });
+        this.#expandedIds.add(dupId);
+        this.#onRulesMutated({ rerender: true, immediate: true });
+      });
+
+      const body = h(doc, "div", { className: "zgr-rule-editor" }, [
+        h(doc, "label", { className: "zgr-field" }, [
+          h(doc, "span", { className: "zgr-field-label", textContent: "Name" }),
+          nameInput,
+        ]),
+        h(doc, "div", { className: "zgr-pattern-row" }, [
+          h(doc, "label", { className: "zgr-field zgr-field-grow" }, [
+            h(doc, "span", { className: "zgr-field-label", textContent: "If URL matches (Regex)" }),
+            patternInput,
+          ]),
+          h(doc, "label", { className: "zgr-field zgr-field-flags" }, [
+            h(doc, "span", { className: "zgr-field-label", textContent: "Flags" }),
+            flagsInput,
+          ]),
+        ]),
+        h(doc, "label", { className: "zgr-field" }, [
+          h(doc, "span", { className: "zgr-field-label", textContent: "Rewrite to" }),
+          replaceInput,
+        ]),
+        errorEl,
+        h(doc, "div", { className: "zgr-rule-footer" }, [stopLabel, dupBtn]),
+      ]);
+
+      card.append(body);
       syncValidation();
-      this.#onRulesMutated({ rerender: false, immediate: false });
-    });
+    } else if (isInvalidInitial) {
+      badgeEl.textContent = "Invalid";
+      badgeEl.className = "zgr-pill is-error zgr-rule-badge";
+      badgeEl.removeAttribute("hidden");
+    }
 
-    flagsInput.addEventListener("input", () => {
-      rule.flags = sanitizeFlags(flagsInput.value);
-      syncValidation();
-      this.#onRulesMutated({ rerender: false, immediate: false });
-    });
-    flagsInput.addEventListener("blur", () => {
-      flagsInput.value = rule.flags;
-    });
-
-    replaceInput.addEventListener("input", () => {
-      rule.replacement = replaceInput.value;
-      this.#onRulesMutated({ rerender: false, immediate: false });
-    });
-
-    const fieldsGrid = h(doc, "div", { className: "zgr-rule-fields" }, [
-      h(doc, "label", { className: "zgr-field" }, [
-        h(doc, "span", { className: "zgr-field-label", textContent: "Regex" }),
-        patternInput,
-      ]),
-      h(doc, "label", { className: "zgr-field zgr-field-flags" }, [
-        h(doc, "span", { className: "zgr-field-label", textContent: "Flags" }),
-        flagsInput,
-      ]),
-      h(doc, "label", { className: "zgr-field" }, [
-        h(doc, "span", { className: "zgr-field-label", textContent: "Replace" }),
-        replaceInput,
-      ]),
-    ]);
-
-    card.append(topRow, fieldsGrid, errorEl);
-    this.#ruleCardRefs.set(rule.id, { card, patternInput, errorEl });
-    syncValidation();
+    this.#ruleCardRefs.set(rule.id, { card, badgeEl, patternInput });
     return card;
   }
 
@@ -906,10 +1019,12 @@ export class RuleManagerUI {
     if (rerender) {
       this.#renderRules();
     }
-    if (immediate) {
-      this.#evaluateTester();
-    } else {
-      this.#scheduleTester();
+    if (this.#testerOpen) {
+      if (immediate) {
+        this.#evaluateTester();
+      } else {
+        this.#scheduleTester();
+      }
     }
     if (this.#ioOpen && this.#ioTextareaEl) {
       this.#ioTextareaEl.value = exportRulesJson(this.#rules);
@@ -923,7 +1038,7 @@ export class RuleManagerUI {
     }
     this.#testerTimer = this.#win.setTimeout(() => {
       this.#testerTimer = null;
-      if (!this.#destroyed) {
+      if (!this.#destroyed && this.#testerOpen) {
         this.#evaluateTester();
       }
     }, 120);
@@ -965,6 +1080,16 @@ export class RuleManagerUI {
     }
   }
 
+  #clearTesterHighlights() {
+    for (const refs of this.#ruleCardRefs.values()) {
+      refs.card.classList.remove("is-matched");
+      if (!refs.card.classList.contains("has-error")) {
+        refs.badgeEl.textContent = "";
+        refs.badgeEl.setAttribute("hidden", "hidden");
+      }
+    }
+  }
+
   #evaluateTester() {
     const onlyHttp = this.#store.onlyHttp();
     const res = applyRegexRules(this.#testUrl, this.#rules, { onlyHttp });
@@ -981,7 +1106,7 @@ export class RuleManagerUI {
         this.#testerMetaEl.append(
           h(this.#doc, "span", {
             className: "zgr-pill is-warn",
-            textContent: "Mod disabled (previewing rules only)",
+            textContent: "Mod disabled (preview only)",
           })
         );
       }
@@ -989,44 +1114,40 @@ export class RuleManagerUI {
         this.#testerMetaEl.append(
           h(this.#doc, "span", {
             className: "zgr-pill is-error",
-            textContent: `Fallback to original: ${res.error}`,
+            textContent: `Fallback: ${res.error}`,
           })
         );
       } else if (res.changed) {
-        const names = res.matches
-          .map(m => m.name || `#${this.#rules.findIndex(r => r.id === m.id) + 1}`)
-          .join(" → ");
         this.#testerMetaEl.append(
           h(this.#doc, "span", {
             className: "zgr-pill is-match",
-            textContent: `Matched: ${names}`,
+            textContent: `Rewritten (${res.matches.length} rule${res.matches.length === 1 ? "" : "s"})`,
           })
         );
       } else {
         this.#testerMetaEl.append(
           h(this.#doc, "span", {
             className: "zgr-pill",
-            textContent: "No rules changed this URL",
+            textContent: "Unchanged",
           })
         );
       }
     }
 
-    const matchById = new Map(res.matches.map(m => [m.id, m]));
+    const matchedIds = new Set(res.matches.map(m => m.id));
     for (const [id, refs] of this.#ruleCardRefs.entries()) {
-      const match = matchById.get(id);
-      refs.card.classList.toggle("is-matched", !!match);
+      const matched = matchedIds.has(id);
+      refs.card.classList.toggle("is-matched", matched);
       if (refs.card.classList.contains("has-error")) {
         continue;
       }
-      if (match) {
-        refs.errorEl.textContent = match.changed
-          ? `Matched → ${match.after}`
-          : "Matched (output unchanged)";
-        refs.errorEl.className = "zgr-rule-feedback is-match";
+      if (matched) {
+        refs.badgeEl.textContent = "Matched";
+        refs.badgeEl.className = "zgr-pill is-match zgr-rule-badge";
+        refs.badgeEl.removeAttribute("hidden");
       } else {
-        refs.errorEl.textContent = "";
-        refs.errorEl.className = "zgr-rule-feedback";
+        refs.badgeEl.textContent = "";
+        refs.badgeEl.setAttribute("hidden", "hidden");
       }
     }
   }
