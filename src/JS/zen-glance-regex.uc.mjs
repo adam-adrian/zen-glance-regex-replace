@@ -136,11 +136,42 @@ function showRewriteToast(res) {
   }
 }
 
+const YOUTUBE_EMBED_RE = /^https?:\/\/(?:www\.)?youtube(?:-nocookie)?\.com\/embed\//i;
+
+function buildGlanceReferrerInfo(targetUrl, sourceTab) {
+  try {
+    const ReferrerInfo = Components.Constructor(
+      "@mozilla.org/referrer-info;1",
+      "nsIReferrerInfo",
+      "init"
+    );
+    const policy =
+      Ci.nsIReferrerInfo.STRICT_ORIGIN_WHEN_CROSS_ORIGIN ??
+      Ci.nsIReferrerInfo.EMPTY;
+
+    // YouTube /embed/ rejects requests lacking an HTTP Referer with Error 153,
+    // and Zen Glance opens tabs without referrerInfo. Use the embed origin so
+    // same-origin Referer is always preserved even under strict privacy settings.
+    if (YOUTUBE_EMBED_RE.test(targetUrl)) {
+      const embedOrigin = `${new URL(targetUrl).origin}/`;
+      return new ReferrerInfo(policy, true, Services.io.newURI(embedOrigin));
+    }
+
+    const sourceUri = sourceTab?.linkedBrowser?.currentURI;
+    if (sourceUri && (sourceUri.schemeIs("http") || sourceUri.schemeIs("https"))) {
+      return new ReferrerInfo(policy, true, sourceUri);
+    }
+  } catch (e) {
+    console.warn("Zen Glance Regex Replace: could not construct referrerInfo", e);
+  }
+  return null;
+}
+
 /**
  * Intercept the initial document HTTP request of an external Glance tab before
  * any packet leaves to the original host, using nsIHttpChannel.redirectTo().
  */
-function attachOneShotChannelRedirect(browser, tab, targetSpec, rewriteRes) {
+function attachOneShotChannelRedirect(browser, tab, targetSpec, rewriteRes, sourceTab = null) {
   const targetBcId = browser?.browsingContext?.id;
   if (!targetBcId) {
     return;
@@ -189,6 +220,10 @@ function attachOneShotChannelRedirect(browser, tab, targetSpec, rewriteRes) {
         return;
       }
       try {
+        const referrerInfo = buildGlanceReferrerInfo(targetSpec, sourceTab);
+        if (referrerInfo) {
+          channel.referrerInfo = referrerInfo;
+        }
         channel.redirectTo(Services.io.newURI(targetSpec));
         showRewriteToast(rewriteRes);
       } catch (e) {
@@ -252,7 +287,31 @@ function hookGlanceManager() {
           console.error("Zen Glance Regex Replace: rewrite in openGlance failed", e);
         }
       }
-      const promise = origOpenGlance.call(this, nextData, existingTab, ownerTab);
+      let promise;
+      const sourceTab = ownerTab ?? window.gBrowser?.selectedTab;
+      const referrerInfo = rewrittenRes
+        ? buildGlanceReferrerInfo(nextData.url, sourceTab)
+        : null;
+
+      if (referrerInfo && typeof window.gBrowser?.addTab === "function") {
+        const origAddTab = window.gBrowser.addTab;
+        window.gBrowser.addTab = function (uri, options = {}) {
+          window.gBrowser.addTab = origAddTab;
+          const nextOptions = options.referrerInfo
+            ? options
+            : { ...options, referrerInfo };
+          return origAddTab.call(this, uri, nextOptions);
+        };
+        try {
+          promise = origOpenGlance.call(this, nextData, existingTab, ownerTab);
+        } finally {
+          if (window.gBrowser.addTab !== origAddTab) {
+            window.gBrowser.addTab = origAddTab;
+          }
+        }
+      } else {
+        promise = origOpenGlance.call(this, nextData, existingTab, ownerTab);
+      }
       if (rewrittenRes) {
         promise?.then?.(openedTab => {
           if (openedTab) {
@@ -323,7 +382,8 @@ function hookGlanceManager() {
           browser,
           tab,
           pendingRedirect.targetSpec,
-          pendingRedirect.res
+          pendingRedirect.res,
+          tab.owner
         );
       }
       return result;
