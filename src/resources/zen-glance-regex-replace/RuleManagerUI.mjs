@@ -17,24 +17,57 @@ import {
 
 const HTML_NS = "http://www.w3.org/1999/xhtml";
 
+const ICONS = {
+  plus: "chrome://browser/skin/zen-icons/plus.svg",
+  dropdown: "chrome://global/skin/icons/arrow-down-12.svg",
+  flask: "chrome://browser/skin/zen-icons/selectable/flask.svg",
+  brackets: "chrome://browser/skin/zen-icons/brackets-curly.svg",
+  copy: "chrome://browser/skin/zen-icons/edit-copy.svg",
+  save: "chrome://browser/skin/zen-icons/save.svg",
+  folder: "chrome://browser/skin/zen-icons/folder.svg",
+  link: "chrome://browser/skin/zen-icons/link.svg",
+  edit: "chrome://browser/skin/zen-icons/edit-theme.svg",
+  check: "chrome://browser/skin/zen-icons/check.svg",
+  arrowUp: "chrome://browser/skin/zen-icons/arrow-up.svg",
+  arrowDown: "chrome://browser/skin/zen-icons/arrow-down.svg",
+  trash: "chrome://browser/skin/zen-icons/trash.svg",
+  close: "chrome://browser/skin/zen-icons/close.svg",
+  sliders: "chrome://browser/skin/zen-icons/sliders.svg",
+};
+
+const PROP_KEYS = new Set([
+  "className",
+  "textContent",
+  "checked",
+  "pressed",
+  "value",
+  "disabled",
+  "title",
+  "label",
+  "description",
+  "iconSrc",
+  "iconPosition",
+  "ariaLabel",
+  "ariaPressed",
+  "ariaExpanded",
+  "ariaHasPopup",
+]);
+
 function h(doc, tag, attrs = {}, children = []) {
   const el = doc.createElementNS(HTML_NS, tag);
   for (const [key, val] of Object.entries(attrs)) {
     if (val === undefined || val === null || val === false) {
       continue;
     }
-    if (key === "className") {
-      el.className = val;
-    } else if (key === "textContent") {
-      el.textContent = val;
-    } else if (key === "checked") {
-      el.checked = !!val;
-    } else if (key === "value") {
-      el.value = String(val);
-    } else if (key === "disabled") {
-      el.disabled = !!val;
-    } else if (key === "title") {
-      el.title = String(val);
+    if (PROP_KEYS.has(key)) {
+      if (key === "pressed") {
+        el.pressed = !!val;
+        el.toggleAttribute("pressed", !!val);
+      } else if (key === "checked" || key === "disabled") {
+        el[key] = !!val;
+      } else {
+        el[key] = key === "value" ? String(val) : val;
+      }
     } else {
       el.setAttribute(key, String(val));
     }
@@ -68,19 +101,24 @@ export class RuleManagerUI {
 
   #rootEl = null;
   #statusEl = null;
+  #rulesCountEl = null;
   #remoteBannerEl = null;
   #rulesListEl = null;
+  #presetPopupEl = null;
   #testerToggleBtn = null;
   #testerDrawerEl = null;
   #testerInputEl = null;
   #testerOutputEl = null;
   #testerMetaEl = null;
+  #testerChainEl = null;
   #ioToggleBtn = null;
   #ioDrawerEl = null;
   #ioTextareaEl = null;
   #ioStatusEl = null;
+  #ioCountEl = null;
   #prefInputs = {};
   #ruleCardRefs = new Map();
+  #lastTesterResult = null;
 
   #observer = null;
 
@@ -125,6 +163,7 @@ export class RuleManagerUI {
 
     this.#buildShell();
     this.#renderRules();
+    this.#updateRuleCount();
     if (this.#testerOpen) {
       this.#evaluateTester();
     }
@@ -187,6 +226,10 @@ export class RuleManagerUI {
       } catch {}
       this.#observer = null;
     }
+    try {
+      this.#presetPopupEl?.hidePopup?.();
+    } catch {}
+    this.#presetPopupEl = null;
     this.#ruleCardRefs.clear();
     this.#rootEl?.remove();
     this.#rootEl = null;
@@ -216,6 +259,7 @@ export class RuleManagerUI {
     this.#hideRemoteBanner();
     this.#rules = normalizeRules(this.#store.rules);
     this.#renderRules();
+    this.#updateRuleCount();
     if (this.#testerOpen) {
       this.#evaluateTester();
     }
@@ -242,6 +286,49 @@ export class RuleManagerUI {
     return null;
   }
 
+  #makeButton({
+    type = "default",
+    size = "default",
+    label,
+    iconSrc,
+    iconPosition = "start",
+    className,
+    title,
+    ariaLabel,
+    ariaPressed,
+    ariaExpanded,
+    ariaHasPopup,
+    disabled = false,
+    onClick,
+  }) {
+    const btn = h(this.#doc, "moz-button", {
+      type,
+      size,
+      label,
+      iconSrc,
+      iconPosition,
+      className,
+      title,
+      ariaLabel,
+      ariaPressed,
+      ariaExpanded,
+      ariaHasPopup,
+      disabled,
+    });
+    if (onClick) {
+      btn.addEventListener("click", onClick);
+    }
+    return btn;
+  }
+
+  #makeIcon(src, className = "zgr-inline-icon") {
+    return h(this.#doc, "span", {
+      className,
+      style: `--zgr-icon: url("${src}")`,
+      "aria-hidden": "true",
+    });
+  }
+
   #buildShell() {
     this.#container.textContent = "";
     const doc = this.#doc;
@@ -249,65 +336,72 @@ export class RuleManagerUI {
     const root = h(doc, "div", { className: "zgr-root" });
     this.#rootEl = root;
 
+    this.#statusEl = h(doc, "span", {
+      className: "zgr-status",
+      textContent: "Saved",
+    });
+
     if (this.#showGeneralPrefs) {
-      const header = h(doc, "div", { className: "zgr-header" }, [
+      const closeBtn = this.#onClose
+        ? this.#makeButton({
+            type: "icon ghost",
+            iconSrc: ICONS.close,
+            title: "Close",
+            ariaLabel: "Close",
+            onClick: () => this.#onClose(),
+          })
+        : null;
+
+      const header = h(doc, "header", { className: "zgr-header" }, [
         h(doc, "div", { className: "zgr-header-text" }, [
-          h(doc, "h2", { className: "zgr-title", textContent: "Glance Regex Replace" }),
+          h(doc, "h2", { className: "zgr-title", textContent: "Zen Glance Regex Replace" }),
           h(doc, "p", {
             className: "zgr-subtitle",
-            textContent: "Rewrite link URLs automatically when opening Zen Glance.",
+            textContent: "Automatically rewrite matching link URLs right when opening Zen Glance.",
           }),
         ]),
-        h(doc, "div", { className: "zgr-header-actions" }, [
-          (this.#statusEl = h(doc, "span", {
-            className: "zgr-status",
-            textContent: "Saved",
-          })),
-          this.#onClose
-            ? h(doc, "button", {
-                type: "button",
-                className: "zgr-btn zgr-btn-secondary",
-                textContent: "Close",
-              })
-            : null,
-        ]),
+        h(doc, "div", { className: "zgr-header-actions" }, [this.#statusEl, closeBtn]),
       ]);
-      if (this.#onClose) {
-        header
-          .querySelector(".zgr-header-actions button")
-          .addEventListener("click", () => this.#onClose());
-      }
       root.append(header);
 
-      const prefsBar = h(doc, "div", { className: "zgr-prefs-bar" });
-      prefsBar.append(
-        this.#makePrefCheckbox("enabled", "Enable URL regex rewriting", () =>
-          this.#store.isEnabled(),
-        val => this.#store.setEnabled(val)),
-        this.#makePrefCheckbox("onlyHttp", "HTTP/HTTPS only", () => this.#store.onlyHttp(), val =>
-          this.#store.setOnlyHttp(val)),
-        this.#makePrefCheckbox(
+      const prefsCard = h(doc, "section", { className: "zgr-prefs-card" }, [
+        this.#makePrefRow(
+          "enabled",
+          "Enable URL regex rewriting",
+          "Apply matching rules when opening links in Zen Glance.",
+          () => this.#store.isEnabled(),
+          val => this.#store.setEnabled(val)
+        ),
+        this.#makePrefRow(
+          "onlyHttp",
+          "Restrict to HTTP / HTTPS",
+          "Only match and produce standard web URLs.",
+          () => this.#store.onlyHttp(),
+          val => this.#store.setOnlyHttp(val)
+        ),
+        this.#makePrefRow(
           "showToast",
-          "Toast on rewrite",
+          "Show rewrite toast",
+          "Display a brief notification when a Glance URL is rewritten.",
           () => this.#store.shouldShowToast(),
           val => this.#store.setShowToast(val)
-        )
-      );
-      root.append(prefsBar);
+        ),
+      ]);
+      root.append(prefsCard);
     }
 
     // Remote-change conflict banner (shown if another window saves while editing here)
-    const reloadBannerBtn = h(doc, "button", {
-      type: "button",
-      className: "zgr-btn zgr-btn-secondary zgr-btn-xs",
-      textContent: "Reload Rules",
-    });
-    reloadBannerBtn.addEventListener("click", () => {
-      if (this.#saveTimer) {
-        this.#win.clearTimeout(this.#saveTimer);
-        this.#saveTimer = null;
-      }
-      this.#applyRemoteReload();
+    const reloadBannerBtn = this.#makeButton({
+      type: "default",
+      size: "small",
+      label: "Reload Rules",
+      onClick: () => {
+        if (this.#saveTimer) {
+          this.#win.clearTimeout(this.#saveTimer);
+          this.#saveTimer = null;
+        }
+        this.#applyRemoteReload();
+      },
     });
     this.#remoteBannerEl = h(
       doc,
@@ -326,63 +420,54 @@ export class RuleManagerUI {
     const toolbar = h(doc, "div", { className: "zgr-toolbar" });
     const toolbarLeft = h(doc, "div", { className: "zgr-toolbar-group" });
 
-    const addBtn = h(doc, "button", {
-      type: "button",
-      className: "zgr-btn zgr-btn-primary",
-      textContent: "+ Add Rule",
-    });
-    addBtn.addEventListener("click", () => this.#addBlankRule());
-
-    const presetSelect = h(doc, "select", {
-      className: "zgr-select",
-      title: "Add a built-in example rule",
-    });
-    presetSelect.append(
-      h(doc, "option", { value: "", textContent: "+ Preset…" })
-    );
-    for (const preset of RULE_PRESETS) {
-      presetSelect.append(
-        h(doc, "option", { value: preset.id, textContent: preset.name })
-      );
-    }
-    presetSelect.addEventListener("change", () => {
-      const presetId = presetSelect.value;
-      presetSelect.value = "";
-      if (presetId) {
-        const rule = createRuleFromPreset(presetId);
-        if (rule) {
-          this.#rules.push(rule);
-          this.#onRulesMutated({ rerender: true, immediate: true });
-        }
-      }
+    const addBtn = this.#makeButton({
+      type: "primary",
+      label: "Add Rule",
+      iconSrc: ICONS.plus,
+      onClick: () => this.#addBlankRule(),
     });
 
-    toolbarLeft.append(addBtn, presetSelect);
-
-    const toolbarRight = h(doc, "div", { className: "zgr-toolbar-group" });
-    if (!this.#showGeneralPrefs) {
-      this.#statusEl = h(doc, "span", {
-        className: "zgr-status",
-        textContent: "Saved",
-      });
-      toolbarRight.append(this.#statusEl);
-    }
-
-    this.#testerToggleBtn = h(doc, "button", {
-      type: "button",
-      className: "zgr-btn zgr-btn-secondary",
-      textContent: "Test URL",
+    const presetBtn = this.#makeButton({
+      className: "zgr-preset-btn",
+      type: "default",
+      label: "Add Preset",
+      iconSrc: ICONS.dropdown,
+      iconPosition: "end",
+      ariaHasPopup: "menu",
+      ariaExpanded: "false",
+      title: "Insert a built-in example rule",
     });
-    this.#testerToggleBtn.addEventListener("click", () => this.#toggleTesterDrawer());
+    this.#buildPresetMenu(root, presetBtn);
 
-    this.#ioToggleBtn = h(doc, "button", {
-      type: "button",
-      className: "zgr-btn zgr-btn-secondary",
-      textContent: "Import / Export",
+    toolbarLeft.append(addBtn, presetBtn);
+
+    const toolbarRight = h(doc, "div", { className: "zgr-toolbar-group zgr-toolbar-utilities" });
+    this.#rulesCountEl = h(doc, "span", { className: "zgr-rules-count" });
+
+    const metaGroup = h(doc, "div", { className: "zgr-toolbar-meta" }, [
+      this.#rulesCountEl,
+      !this.#showGeneralPrefs ? this.#statusEl : null,
+    ]);
+
+    this.#testerToggleBtn = this.#makeButton({
+      className: "zgr-drawer-toggle",
+      type: "default",
+      label: "Test URL",
+      iconSrc: ICONS.flask,
+      ariaPressed: "false",
+      onClick: () => this.#toggleTesterDrawer(),
     });
-    this.#ioToggleBtn.addEventListener("click", () => this.#toggleIoDrawer());
 
-    toolbarRight.append(this.#testerToggleBtn, this.#ioToggleBtn);
+    this.#ioToggleBtn = this.#makeButton({
+      className: "zgr-drawer-toggle",
+      type: "default",
+      label: "Import / Export",
+      iconSrc: ICONS.brackets,
+      ariaPressed: "false",
+      onClick: () => this.#toggleIoDrawer(),
+    });
+
+    toolbarRight.append(metaGroup, this.#testerToggleBtn, this.#ioToggleBtn);
     toolbar.append(toolbarLeft, toolbarRight);
     root.append(toolbar);
 
@@ -401,32 +486,120 @@ export class RuleManagerUI {
     this.#container.append(root);
   }
 
+  #buildPresetMenu(root, anchorBtn) {
+    const doc = this.#doc;
+    if (typeof doc.createXULElement !== "function") {
+      anchorBtn.addEventListener("click", () => this.#addPresetRule(RULE_PRESETS[0]?.id));
+      return;
+    }
+
+    const popup = doc.createXULElement("menupopup");
+    popup.className = "zgr-preset-popup in-menulist";
+
+    for (const preset of RULE_PRESETS) {
+      const item = doc.createXULElement("menuitem");
+      item.setAttribute("label", preset.name);
+      item.setAttribute("tooltiptext", `${preset.pattern}  →  ${preset.replacement}`);
+      item.addEventListener("command", () => this.#addPresetRule(preset.id));
+      popup.append(item);
+    }
+
+    popup.append(doc.createXULElement("menuseparator"));
+    const addAllItem = doc.createXULElement("menuitem");
+    addAllItem.setAttribute("label", "Add All Presets");
+    addAllItem.addEventListener("command", () => this.#addAllMissingPresets());
+    popup.append(addAllItem);
+
+    popup.addEventListener("popupshown", () => {
+      anchorBtn.ariaExpanded = "true";
+      anchorBtn.classList.add("is-open");
+    });
+    popup.addEventListener("popuphidden", () => {
+      anchorBtn.ariaExpanded = "false";
+      anchorBtn.classList.remove("is-open");
+    });
+
+    let wasOpenOnMouseDown = false;
+    anchorBtn.addEventListener("mousedown", event => {
+      if (event.button === 0) {
+        wasOpenOnMouseDown = popup.state === "open" || popup.state === "showing";
+      }
+    });
+    anchorBtn.addEventListener("click", () => {
+      if (wasOpenOnMouseDown) {
+        wasOpenOnMouseDown = false;
+        return;
+      }
+      if (popup.state === "open" || popup.state === "showing") {
+        popup.hidePopup();
+      } else {
+        popup.openPopup(anchorBtn, "after_start", 0, 4, false, false);
+      }
+    });
+
+    this.#presetPopupEl = popup;
+    root.append(popup);
+  }
+
+  #addPresetRule(presetId) {
+    const rule = createRuleFromPreset(presetId);
+    if (!rule || this.#rules.length >= MAX_RULES) {
+      return;
+    }
+    this.#rules.push(rule);
+    this.#onRulesMutated({ rerender: true, immediate: true });
+  }
+
+  #addAllMissingPresets() {
+    const existingKeys = new Set(this.#rules.map(r => `${r.pattern}\0${r.replacement}`));
+    let added = 0;
+    for (const preset of RULE_PRESETS) {
+      if (this.#rules.length >= MAX_RULES) {
+        break;
+      }
+      const key = `${preset.pattern}\0${preset.replacement}`;
+      if (existingKeys.has(key)) {
+        continue;
+      }
+      const rule = createRuleFromPreset(preset.id);
+      if (rule) {
+        this.#rules.push(rule);
+        existingKeys.add(key);
+        added++;
+      }
+    }
+    if (added > 0) {
+      this.#onRulesMutated({ rerender: true, immediate: true });
+    }
+  }
+
   #buildTesterDrawer() {
     const doc = this.#doc;
     const tester = h(doc, "section", {
-      className: "zgr-card zgr-tester",
+      className: "zgr-card zgr-drawer zgr-tester",
       hidden: "hidden",
     });
 
     const testerHead = h(doc, "div", { className: "zgr-section-head" }, [
-      h(doc, "span", { className: "zgr-section-title", textContent: "Test URL" }),
+      h(doc, "div", { className: "zgr-section-title-group" }, [
+        this.#makeIcon(ICONS.flask),
+        h(doc, "span", { className: "zgr-section-title", textContent: "Live URL Tester" }),
+      ]),
       this.#getActiveTabUrl
-        ? (() => {
-            const btn = h(doc, "button", {
-              type: "button",
-              className: "zgr-btn zgr-btn-ghost zgr-btn-xs",
-              textContent: "Use Active Tab",
-            });
-            btn.addEventListener("click", () => {
+        ? this.#makeButton({
+            type: "ghost",
+            size: "small",
+            label: "Use Active Tab",
+            iconSrc: ICONS.link,
+            onClick: () => {
               const active = this.#safeGetActiveTabUrl();
               if (active) {
                 this.#testUrl = active;
                 this.#testerInputEl.value = active;
                 this.#evaluateTester();
               }
-            });
-            return btn;
-          })()
+            },
+          })
         : null,
     ]);
 
@@ -434,7 +607,7 @@ export class RuleManagerUI {
       type: "text",
       className: "zgr-input zgr-mono",
       value: this.#testUrl,
-      placeholder: "Paste a URL to test against your active rules…",
+      placeholder: "Paste any URL to preview how active rules rewrite it…",
       spellcheck: "false",
     });
     this.#testerInputEl.addEventListener("input", () => {
@@ -443,72 +616,94 @@ export class RuleManagerUI {
     });
 
     const resultHeader = h(doc, "div", { className: "zgr-section-head" }, [
-      h(doc, "span", { className: "zgr-section-title", textContent: "Result" }),
+      h(doc, "span", { className: "zgr-section-subtitle", textContent: "Rewritten Result" }),
       (this.#testerMetaEl = h(doc, "div", { className: "zgr-tester-meta" })),
     ]);
 
     const testerOutRow = h(doc, "div", { className: "zgr-tester-output-row" });
     this.#testerOutputEl = h(doc, "div", { className: "zgr-tester-output zgr-mono" });
-    const copyResultBtn = h(doc, "button", {
-      type: "button",
-      className: "zgr-btn zgr-btn-ghost zgr-btn-xs",
-      textContent: "Copy",
-    });
-    copyResultBtn.addEventListener("click", () => {
-      const text = this.#testerOutputEl?.textContent || "";
-      if (text) {
-        this.#copyText(text);
-        copyResultBtn.textContent = "Copied";
-        this.#win.setTimeout(() => {
-          if (!this.#destroyed) {
-            copyResultBtn.textContent = "Copy";
-          }
-        }, 1200);
-      }
+    const copyResultBtn = this.#makeButton({
+      type: "ghost",
+      size: "small",
+      label: "Copy",
+      iconSrc: ICONS.copy,
+      onClick: () => {
+        const text = this.#testerOutputEl?.textContent || "";
+        if (text) {
+          this.#copyText(text);
+          copyResultBtn.label = "Copied";
+          copyResultBtn.iconSrc = ICONS.check;
+          this.#win.setTimeout(() => {
+            if (!this.#destroyed) {
+              copyResultBtn.label = "Copy";
+              copyResultBtn.iconSrc = ICONS.copy;
+            }
+          }, 1200);
+        }
+      },
     });
     testerOutRow.append(this.#testerOutputEl, copyResultBtn);
 
-    tester.append(testerHead, this.#testerInputEl, resultHeader, testerOutRow);
+    this.#testerChainEl = h(doc, "div", { className: "zgr-tester-chain", hidden: "hidden" });
+
+    tester.append(testerHead, this.#testerInputEl, resultHeader, testerOutRow, this.#testerChainEl);
     return tester;
   }
 
   #toggleTesterDrawer() {
     this.#testerOpen = !this.#testerOpen;
-    this.#testerToggleBtn?.classList.toggle("is-active", this.#testerOpen);
+    if (this.#testerToggleBtn) {
+      this.#testerToggleBtn.classList.toggle("is-active", this.#testerOpen);
+      this.#testerToggleBtn.ariaPressed = this.#testerOpen ? "true" : "false";
+    }
     if (this.#testerOpen) {
       this.#testerDrawerEl.removeAttribute("hidden");
       this.#evaluateTester();
       this.#testerInputEl?.focus();
     } else {
       this.#testerDrawerEl.setAttribute("hidden", "hidden");
+      this.#lastTesterResult = null;
       this.#clearTesterHighlights();
     }
   }
 
-  #makePrefCheckbox(key, labelText, getter, setter) {
+  #makePrefRow(key, labelText, descText, getter, setter) {
     const doc = this.#doc;
-    const label = h(doc, "label", { className: "zgr-check-label" });
-    const input = h(doc, "input", { type: "checkbox", checked: getter() });
-    input.addEventListener("change", () => {
-      setter(input.checked);
+    const toggle = h(doc, "moz-toggle", {
+      pressed: getter(),
+      ariaLabel: labelText,
+    });
+    toggle.addEventListener("toggle", () => {
+      setter(toggle.pressed);
       if (this.#testerOpen) {
         this.#evaluateTester();
       }
     });
-    this.#prefInputs[key] = { input, getter };
-    label.append(input, h(doc, "span", { textContent: labelText }));
-    return label;
+    this.#prefInputs[key] = { toggle, getter };
+
+    return h(doc, "div", { className: "zgr-pref-row" }, [
+      h(doc, "div", { className: "zgr-pref-copy" }, [
+        h(doc, "span", { className: "zgr-pref-label", textContent: labelText }),
+        h(doc, "span", { className: "zgr-pref-desc", textContent: descText }),
+      ]),
+      toggle,
+    ]);
   }
 
   #syncPrefInputs() {
-    for (const { input, getter } of Object.values(this.#prefInputs)) {
-      input.checked = getter();
+    for (const { toggle, getter } of Object.values(this.#prefInputs)) {
+      const pressed = !!getter();
+      toggle.pressed = pressed;
+      toggle.toggleAttribute("pressed", pressed);
     }
   }
 
   #buildIoDrawer() {
     const doc = this.#doc;
-    const drawer = h(doc, "section", { className: "zgr-card zgr-io-drawer", hidden: "hidden" });
+    const drawer = h(doc, "section", {
+      className: "zgr-card zgr-drawer zgr-io-drawer",
+      hidden: "hidden",
+    });
 
     this.#ioTextareaEl = h(doc, "textarea", {
       className: "zgr-textarea zgr-mono",
@@ -518,26 +713,27 @@ export class RuleManagerUI {
     });
 
     this.#ioStatusEl = h(doc, "div", { className: "zgr-io-status" });
+    this.#ioCountEl = h(doc, "span", { className: "zgr-pill" });
 
-    const copyJsonBtn = h(doc, "button", {
-      type: "button",
-      className: "zgr-btn zgr-btn-secondary zgr-btn-xs",
-      textContent: "Copy JSON",
-    });
-    copyJsonBtn.addEventListener("click", () => {
-      const json = exportRulesJson(this.#rules);
-      this.#ioTextareaEl.value = json;
-      this.#copyText(json);
-      this.#setIoStatus("Copied rules JSON to clipboard.", false);
+    const copyJsonBtn = this.#makeButton({
+      type: "default",
+      size: "small",
+      label: "Copy JSON",
+      iconSrc: ICONS.copy,
+      onClick: () => {
+        const json = exportRulesJson(this.#rules);
+        this.#ioTextareaEl.value = json;
+        this.#copyText(json);
+        this.#setIoStatus("Copied rules JSON to clipboard.", false);
+      },
     });
 
-    const downloadBtn = h(doc, "button", {
-      type: "button",
-      className: "zgr-btn zgr-btn-secondary zgr-btn-xs",
-      textContent: "Save .json…",
-    });
-    downloadBtn.addEventListener("click", () => {
-      void this.#saveJsonFile();
+    const downloadBtn = this.#makeButton({
+      type: "default",
+      size: "small",
+      label: "Save .json…",
+      iconSrc: ICONS.save,
+      onClick: () => void this.#saveJsonFile(),
     });
 
     const fileInput = h(doc, "input", {
@@ -554,32 +750,33 @@ export class RuleManagerUI {
       try {
         const text = await file.text();
         this.#ioTextareaEl.value = text;
-        this.#setIoStatus(`Loaded "${file.name}". Click Replace or Append to apply.`, false);
+        this.#setIoStatus(`Loaded "${file.name}". Choose Append or Replace All to apply.`, false);
       } catch (e) {
         this.#setIoStatus(e?.message || "Failed to read file.", true);
       }
     });
 
-    const loadFileBtn = h(doc, "button", {
-      type: "button",
-      className: "zgr-btn zgr-btn-secondary zgr-btn-xs",
-      textContent: "Load .json file",
+    const loadFileBtn = this.#makeButton({
+      type: "default",
+      size: "small",
+      label: "Load .json…",
+      iconSrc: ICONS.folder,
+      onClick: () => fileInput.click(),
     });
-    loadFileBtn.addEventListener("click", () => fileInput.click());
 
-    const appendBtn = h(doc, "button", {
-      type: "button",
-      className: "zgr-btn zgr-btn-secondary zgr-btn-xs",
-      textContent: "Append Imported",
+    const appendBtn = this.#makeButton({
+      type: "default",
+      size: "small",
+      label: "Append",
+      onClick: () => this.#applyImport(false),
     });
-    appendBtn.addEventListener("click", () => this.#applyImport(false));
 
-    const replaceBtn = h(doc, "button", {
-      type: "button",
-      className: "zgr-btn zgr-btn-primary zgr-btn-xs",
-      textContent: "Replace All",
+    const replaceBtn = this.#makeButton({
+      type: "primary",
+      size: "small",
+      label: "Replace All",
+      onClick: () => this.#applyImport(true),
     });
-    replaceBtn.addEventListener("click", () => this.#applyImport(true));
 
     const actions = h(doc, "div", { className: "zgr-io-actions" }, [
       copyJsonBtn,
@@ -593,7 +790,11 @@ export class RuleManagerUI {
 
     drawer.append(
       h(doc, "div", { className: "zgr-section-head" }, [
-        h(doc, "span", { className: "zgr-section-title", textContent: "Import / Export JSON" }),
+        h(doc, "div", { className: "zgr-section-title-group" }, [
+          this.#makeIcon(ICONS.brackets),
+          h(doc, "span", { className: "zgr-section-title", textContent: "Import / Export JSON" }),
+        ]),
+        this.#ioCountEl,
       ]),
       this.#ioTextareaEl,
       actions,
@@ -604,10 +805,14 @@ export class RuleManagerUI {
 
   #toggleIoDrawer() {
     this.#ioOpen = !this.#ioOpen;
-    this.#ioToggleBtn?.classList.toggle("is-active", this.#ioOpen);
+    if (this.#ioToggleBtn) {
+      this.#ioToggleBtn.classList.toggle("is-active", this.#ioOpen);
+      this.#ioToggleBtn.ariaPressed = this.#ioOpen ? "true" : "false";
+    }
     if (this.#ioOpen) {
       this.#ioDrawerEl.removeAttribute("hidden");
       this.#ioTextareaEl.value = exportRulesJson(this.#rules);
+      this.#updateRuleCount();
       this.#setIoStatus("", false);
     } else {
       this.#ioDrawerEl.setAttribute("hidden", "hidden");
@@ -695,6 +900,9 @@ export class RuleManagerUI {
   }
 
   #addBlankRule() {
+    if (this.#rules.length >= MAX_RULES) {
+      return;
+    }
     const id = createRuleId();
     this.#rules.push({
       id,
@@ -711,6 +919,22 @@ export class RuleManagerUI {
     refs?.patternInput?.focus();
   }
 
+  #updateRuleCount() {
+    const total = this.#rules.length;
+    const enabledCount = this.#rules.filter(r => r.enabled).length;
+    if (this.#rulesCountEl) {
+      this.#rulesCountEl.textContent =
+        total === 0
+          ? "No rules"
+          : enabledCount === total
+            ? `${total} rule${total === 1 ? "" : "s"}`
+            : `${enabledCount}/${total} active`;
+    }
+    if (this.#ioCountEl) {
+      this.#ioCountEl.textContent = `${total} / ${MAX_RULES} rules`;
+    }
+  }
+
   #renderRules() {
     const doc = this.#doc;
     this.#rulesListEl.textContent = "";
@@ -718,34 +942,30 @@ export class RuleManagerUI {
 
     if (this.#rules.length === 0) {
       const empty = h(doc, "div", { className: "zgr-empty" }, [
-        h(doc, "p", {
-          textContent: "No regex rules yet. Add a rule or pick a preset to rewrite Glance URLs.",
-        }),
+        this.#makeIcon(ICONS.sliders, "zgr-inline-icon zgr-empty-icon"),
+        h(doc, "div", { className: "zgr-empty-copy" }, [
+          h(doc, "p", {
+            className: "zgr-empty-title",
+            textContent: "No regex rules configured",
+          }),
+          h(doc, "p", {
+            className: "zgr-empty-desc",
+            textContent:
+              "Create a custom pattern or insert a built-in preset to automatically rewrite links when opening Zen Glance.",
+          }),
+        ]),
         h(doc, "div", { className: "zgr-empty-actions" }, [
-          (() => {
-            const btn = h(doc, "button", {
-              type: "button",
-              className: "zgr-btn zgr-btn-primary",
-              textContent: "+ Add Blank Rule",
-            });
-            btn.addEventListener("click", () => this.#addBlankRule());
-            return btn;
-          })(),
-          (() => {
-            const btn = h(doc, "button", {
-              type: "button",
-              className: "zgr-btn zgr-btn-secondary",
-              textContent: "+ YouTube Embed Preset",
-            });
-            btn.addEventListener("click", () => {
-              const rule = createRuleFromPreset("youtube-embed");
-              if (rule) {
-                this.#rules.push(rule);
-                this.#onRulesMutated({ rerender: true, immediate: true });
-              }
-            });
-            return btn;
-          })(),
+          this.#makeButton({
+            type: "primary",
+            label: "Add Blank Rule",
+            iconSrc: ICONS.plus,
+            onClick: () => this.#addBlankRule(),
+          }),
+          this.#makeButton({
+            type: "default",
+            label: "YouTube Embed Preset",
+            onClick: () => this.#addPresetRule("youtube-embed"),
+          }),
         ]),
       ]);
       this.#rulesListEl.append(empty);
@@ -756,6 +976,13 @@ export class RuleManagerUI {
       const card = this.#buildRuleCard(rule, index);
       this.#rulesListEl.append(card);
     });
+  }
+
+  #formatSummaryPreview(rule) {
+    if (!rule.pattern) {
+      return "Empty pattern — click Edit to configure";
+    }
+    return `${rule.pattern}  →  ${rule.replacement || "(empty)"}`;
   }
 
   #buildRuleCard(rule, index) {
@@ -771,37 +998,60 @@ export class RuleManagerUI {
       className: `zgr-rule-card${rule.enabled ? "" : " is-disabled"}${isExpanded ? " is-expanded" : ""}`,
     });
 
-    const enabledToggle = h(doc, "input", {
-      type: "checkbox",
+    const enabledToggle = h(doc, "moz-toggle", {
       className: "zgr-rule-enable",
-      checked: rule.enabled,
+      pressed: rule.enabled,
+      ariaLabel: `Enable ${rule.name.trim() || `Rule #${index + 1}`}`,
       title: "Enable or disable this rule",
     });
-    enabledToggle.addEventListener("change", () => {
-      rule.enabled = enabledToggle.checked;
+    enabledToggle.addEventListener("toggle", () => {
+      rule.enabled = enabledToggle.pressed;
       card.classList.toggle("is-disabled", !rule.enabled);
+      this.#updateRuleCount();
       this.#onRulesMutated({ rerender: false, immediate: true });
     });
 
     const titleText = rule.name.trim() || `Rule #${index + 1}`;
-    const previewText = rule.pattern
-      ? `${rule.pattern}  →  ${rule.replacement || "(empty)"}`
-      : "Empty pattern — click Edit to configure";
-
+    const indexPill = h(doc, "span", {
+      className: "zgr-rule-index",
+      textContent: `#${index + 1}`,
+    });
     const summaryTitleEl = h(doc, "span", {
       className: "zgr-summary-title",
       textContent: titleText,
     });
-    const summaryPreviewEl = h(doc, "span", {
-      className: "zgr-summary-preview zgr-mono",
-      textContent: previewText,
+    const chainBadgeEl = h(doc, "span", {
+      className: "zgr-pill zgr-chain-badge",
+      textContent: "Chain",
+      title: "Continues to subsequent rules after matching",
+      hidden: rule.stopOnMatch ? "hidden" : null,
     });
     const badgeEl = h(doc, "span", { className: "zgr-pill zgr-rule-badge", hidden: "hidden" });
 
-    const summaryText = h(doc, "div", { className: "zgr-summary-main" }, [
-      h(doc, "div", { className: "zgr-summary-heading" }, [summaryTitleEl, badgeEl]),
-      isExpanded ? null : summaryPreviewEl,
-    ]);
+    const summaryPreviewEl = h(doc, "span", {
+      className: "zgr-summary-preview zgr-mono",
+      textContent: this.#formatSummaryPreview(rule),
+    });
+
+    const summaryText = h(
+      doc,
+      "div",
+      {
+        className: "zgr-summary-main",
+        role: "button",
+        tabindex: "0",
+        "aria-expanded": isExpanded ? "true" : "false",
+      },
+      [
+        h(doc, "div", { className: "zgr-summary-heading" }, [
+          indexPill,
+          summaryTitleEl,
+          chainBadgeEl,
+          badgeEl,
+        ]),
+        isExpanded ? null : summaryPreviewEl,
+      ]
+    );
 
     const toggleExpand = () => {
       if (this.#expandedIds.has(rule.id)) {
@@ -816,52 +1066,65 @@ export class RuleManagerUI {
     };
 
     summaryText.addEventListener("click", toggleExpand);
-
-    const editBtn = h(doc, "button", {
-      type: "button",
-      className: "zgr-btn zgr-btn-ghost zgr-btn-xs",
-      textContent: isExpanded ? "Done" : "Edit",
+    summaryText.addEventListener("keydown", event => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        toggleExpand();
+      }
     });
-    editBtn.addEventListener("click", toggleExpand);
 
-    const upBtn = h(doc, "button", {
-      type: "button",
-      className: "zgr-btn zgr-btn-ghost zgr-btn-icon",
-      textContent: "▲",
-      title: "Move up",
+    const editBtn = this.#makeButton({
+      type: isExpanded ? "default" : "ghost",
+      size: "small",
+      label: isExpanded ? "Done" : "Edit",
+      iconSrc: isExpanded ? ICONS.check : ICONS.edit,
+      onClick: toggleExpand,
+    });
+
+    const upBtn = this.#makeButton({
+      type: "icon ghost",
+      size: "small",
+      iconSrc: ICONS.arrowUp,
+      title: "Move rule up",
+      ariaLabel: "Move rule up",
       disabled: index === 0,
+      onClick: () => this.#moveRule(index, -1, "up"),
     });
-    upBtn.addEventListener("click", () => this.#moveRule(index, -1));
 
-    const downBtn = h(doc, "button", {
-      type: "button",
-      className: "zgr-btn zgr-btn-ghost zgr-btn-icon",
-      textContent: "▼",
-      title: "Move down",
+    const downBtn = this.#makeButton({
+      type: "icon ghost",
+      size: "small",
+      iconSrc: ICONS.arrowDown,
+      title: "Move rule down",
+      ariaLabel: "Move rule down",
       disabled: index === this.#rules.length - 1,
+      onClick: () => this.#moveRule(index, 1, "down"),
     });
-    downBtn.addEventListener("click", () => this.#moveRule(index, 1));
 
-    const delBtn = h(doc, "button", {
-      type: "button",
-      className: "zgr-btn zgr-btn-ghost zgr-btn-icon zgr-btn-danger",
-      textContent: "✕",
+    const delBtn = this.#makeButton({
+      type: "icon ghost",
+      size: "small",
+      className: "zgr-btn-danger",
+      iconSrc: ICONS.trash,
       title: "Delete rule",
-    });
-    delBtn.addEventListener("click", () => {
-      this.#expandedIds.delete(rule.id);
-      this.#rules.splice(index, 1);
-      this.#onRulesMutated({ rerender: true, immediate: true });
+      ariaLabel: "Delete rule",
+      onClick: () => {
+        this.#expandedIds.delete(rule.id);
+        this.#rules.splice(index, 1);
+        this.#updateRuleCount();
+        this.#onRulesMutated({ rerender: true, immediate: true });
+      },
     });
 
     const summaryRow = h(doc, "div", { className: "zgr-rule-summary" }, [
       enabledToggle,
       summaryText,
-      h(doc, "div", { className: "zgr-rule-actions" }, [editBtn, upBtn, downBtn, delBtn]),
+      h(doc, "div", { className: "zgr-rule-actions" }, [upBtn, downBtn, editBtn, delBtn]),
     ]);
     card.append(summaryRow);
 
     let patternInput = null;
+    let feedbackEl = null;
     if (isExpanded) {
       const nameInput = h(doc, "input", {
         type: "text",
@@ -901,24 +1164,27 @@ export class RuleManagerUI {
         spellcheck: "false",
       });
 
-      const errorEl = h(doc, "div", { className: "zgr-rule-feedback is-error" });
+      feedbackEl = h(doc, "div", { className: "zgr-rule-feedback" });
 
       const syncValidation = () => {
         const compiled = compileRule(rule);
         if (!rule.pattern) {
           card.classList.remove("has-error");
-          errorEl.textContent = "";
+          feedbackEl.className = "zgr-rule-feedback";
+          feedbackEl.textContent = "Supports $1, $<name>, $&, and $$ replacement tokens.";
         } else if (!compiled.ok) {
           card.classList.add("has-error");
-          errorEl.textContent = compiled.error;
+          feedbackEl.className = "zgr-rule-feedback is-error";
+          feedbackEl.textContent = compiled.error;
         } else {
           card.classList.remove("has-error");
-          errorEl.textContent = "";
+          this.#updateExpandedRuleFeedback(rule, feedbackEl);
         }
       };
 
       patternInput.addEventListener("input", () => {
         rule.pattern = patternInput.value;
+        summaryPreviewEl.textContent = this.#formatSummaryPreview(rule);
         syncValidation();
         this.#onRulesMutated({ rerender: false, immediate: false });
       });
@@ -934,39 +1200,51 @@ export class RuleManagerUI {
 
       replaceInput.addEventListener("input", () => {
         rule.replacement = replaceInput.value;
+        summaryPreviewEl.textContent = this.#formatSummaryPreview(rule);
+        syncValidation();
         this.#onRulesMutated({ rerender: false, immediate: false });
       });
 
-      const stopLabel = h(doc, "label", {
-        className: "zgr-check-label",
+      const stopToggle = h(doc, "moz-toggle", {
+        pressed: rule.stopOnMatch,
+        ariaLabel: "Stop running later rules if this matches",
       });
-      const stopInput = h(doc, "input", {
-        type: "checkbox",
-        checked: rule.stopOnMatch,
-      });
-      stopInput.addEventListener("change", () => {
-        rule.stopOnMatch = stopInput.checked;
+      stopToggle.addEventListener("toggle", () => {
+        rule.stopOnMatch = stopToggle.pressed;
+        chainBadgeEl.toggleAttribute("hidden", rule.stopOnMatch);
         this.#onRulesMutated({ rerender: false, immediate: true });
       });
-      stopLabel.append(
-        stopInput,
-        h(doc, "span", { textContent: "Stop running later rules if this matches" })
-      );
 
-      const dupBtn = h(doc, "button", {
-        type: "button",
-        className: "zgr-btn zgr-btn-secondary zgr-btn-xs",
-        textContent: "Duplicate",
-      });
-      dupBtn.addEventListener("click", () => {
-        const dupId = createRuleId();
-        this.#rules.splice(index + 1, 0, {
-          ...rule,
-          id: dupId,
-          name: rule.name ? `${rule.name} (copy)` : "",
-        });
-        this.#expandedIds.add(dupId);
-        this.#onRulesMutated({ rerender: true, immediate: true });
+      const stopControl = h(doc, "div", { className: "zgr-stop-control" }, [
+        stopToggle,
+        h(doc, "div", { className: "zgr-stop-copy" }, [
+          h(doc, "span", { className: "zgr-stop-label", textContent: "Stop after match" }),
+          h(doc, "span", {
+            className: "zgr-stop-hint",
+            textContent: "Skip later rules when matched",
+          }),
+        ]),
+      ]);
+
+      const dupBtn = this.#makeButton({
+        type: "ghost",
+        size: "small",
+        label: "Duplicate",
+        iconSrc: ICONS.copy,
+        onClick: () => {
+          if (this.#rules.length >= MAX_RULES) {
+            return;
+          }
+          const dupId = createRuleId();
+          this.#rules.splice(index + 1, 0, {
+            ...rule,
+            id: dupId,
+            name: rule.name ? `${rule.name} (copy)` : "",
+          });
+          this.#expandedIds.add(dupId);
+          this.#updateRuleCount();
+          this.#onRulesMutated({ rerender: true, immediate: true });
+        },
       });
 
       const body = h(doc, "div", { className: "zgr-rule-editor" }, [
@@ -976,7 +1254,7 @@ export class RuleManagerUI {
         ]),
         h(doc, "div", { className: "zgr-pattern-row" }, [
           h(doc, "label", { className: "zgr-field zgr-field-grow" }, [
-            h(doc, "span", { className: "zgr-field-label", textContent: "If URL matches (Regex)" }),
+            h(doc, "span", { className: "zgr-field-label", textContent: "1. Match URL (Regex)" }),
             patternInput,
           ]),
           h(doc, "label", { className: "zgr-field zgr-field-flags" }, [
@@ -985,26 +1263,71 @@ export class RuleManagerUI {
           ]),
         ]),
         h(doc, "label", { className: "zgr-field" }, [
-          h(doc, "span", { className: "zgr-field-label", textContent: "Rewrite to" }),
+          h(doc, "span", { className: "zgr-field-label", textContent: "2. Rewrite to" }),
           replaceInput,
         ]),
-        errorEl,
-        h(doc, "div", { className: "zgr-rule-footer" }, [stopLabel, dupBtn]),
+        feedbackEl,
+        h(doc, "div", { className: "zgr-rule-footer" }, [stopControl, dupBtn]),
       ]);
 
       card.append(body);
       syncValidation();
     } else if (isInvalidInitial) {
+      card.classList.add("has-error");
       badgeEl.textContent = "Invalid";
       badgeEl.className = "zgr-pill is-error zgr-rule-badge";
       badgeEl.removeAttribute("hidden");
     }
 
-    this.#ruleCardRefs.set(rule.id, { card, badgeEl, patternInput });
+    this.#ruleCardRefs.set(rule.id, {
+      rule,
+      card,
+      badgeEl,
+      patternInput,
+      feedbackEl,
+      upBtn,
+      downBtn,
+    });
     return card;
   }
 
-  #moveRule(index, delta) {
+  #updateExpandedRuleFeedback(rule, feedbackEl) {
+    if (!feedbackEl || !rule.pattern) {
+      return;
+    }
+    const compiled = compileRule(rule);
+    if (!compiled.ok) {
+      feedbackEl.className = "zgr-rule-feedback is-error";
+      feedbackEl.textContent = compiled.error;
+      return;
+    }
+    if (!this.#testerOpen || !this.#lastTesterResult) {
+      feedbackEl.className = "zgr-rule-feedback";
+      feedbackEl.textContent = "Supports $1, $<name>, $&, and $$ replacement tokens.";
+      return;
+    }
+    const matched = this.#lastTesterResult.matches.find(m => m.id === rule.id);
+    if (matched) {
+      feedbackEl.className = "zgr-rule-feedback is-match";
+      feedbackEl.textContent = matched.changed
+        ? `Matches test URL → ${matched.after}`
+        : "Matches test URL (URL unchanged)";
+      return;
+    }
+    compiled.regex.lastIndex = 0;
+    const directHit = compiled.regex.test(this.#testUrl);
+    if (directHit) {
+      feedbackEl.className = "zgr-rule-feedback is-muted";
+      feedbackEl.textContent = !rule.enabled
+        ? "Matches test URL (rule currently disabled)"
+        : "Matches test URL directly, but skipped by an earlier Stop rule";
+    } else {
+      feedbackEl.className = "zgr-rule-feedback is-muted";
+      feedbackEl.textContent = "Does not match current test URL.";
+    }
+  }
+
+  #moveRule(index, delta, direction) {
     const target = index + delta;
     if (target < 0 || target >= this.#rules.length) {
       return;
@@ -1012,10 +1335,14 @@ export class RuleManagerUI {
     const [item] = this.#rules.splice(index, 1);
     this.#rules.splice(target, 0, item);
     this.#onRulesMutated({ rerender: true, immediate: true });
+    const refs = this.#ruleCardRefs.get(item.id);
+    const focusTarget = direction === "up" ? (target > 0 ? refs?.upBtn : refs?.downBtn) : (target < this.#rules.length - 1 ? refs?.downBtn : refs?.upBtn);
+    focusTarget?.focus?.();
   }
 
   #onRulesMutated({ rerender, immediate }) {
     this.#hideRemoteBanner();
+    this.#updateRuleCount();
     if (rerender) {
       this.#renderRules();
     }
@@ -1087,12 +1414,17 @@ export class RuleManagerUI {
         refs.badgeEl.textContent = "";
         refs.badgeEl.setAttribute("hidden", "hidden");
       }
+      if (refs.feedbackEl && !refs.card.classList.contains("has-error")) {
+        refs.feedbackEl.className = "zgr-rule-feedback";
+        refs.feedbackEl.textContent = "Supports $1, $<name>, $&, and $$ replacement tokens.";
+      }
     }
   }
 
   #evaluateTester() {
     const onlyHttp = this.#store.onlyHttp();
     const res = applyRegexRules(this.#testUrl, this.#rules, { onlyHttp });
+    this.#lastTesterResult = res;
 
     if (this.#testerOutputEl) {
       this.#testerOutputEl.textContent = res.url || "(empty)";
@@ -1134,10 +1466,31 @@ export class RuleManagerUI {
       }
     }
 
+    if (this.#testerChainEl) {
+      this.#testerChainEl.textContent = "";
+      if (res.matches.length > 0) {
+        const names = res.matches
+          .map((m, idx) => `${idx + 1}. ${m.name?.trim() || "Untitled Rule"}`)
+          .join("  →  ");
+        this.#testerChainEl.append(
+          h(this.#doc, "span", {
+            className: "zgr-tester-chain-label",
+            textContent: `Matched: ${names}`,
+          })
+        );
+        this.#testerChainEl.removeAttribute("hidden");
+      } else {
+        this.#testerChainEl.setAttribute("hidden", "hidden");
+      }
+    }
+
     const matchedIds = new Set(res.matches.map(m => m.id));
     for (const [id, refs] of this.#ruleCardRefs.entries()) {
       const matched = matchedIds.has(id);
       refs.card.classList.toggle("is-matched", matched);
+      if (refs.feedbackEl && !refs.card.classList.contains("has-error")) {
+        this.#updateExpandedRuleFeedback(refs.rule, refs.feedbackEl);
+      }
       if (refs.card.classList.contains("has-error")) {
         continue;
       }
