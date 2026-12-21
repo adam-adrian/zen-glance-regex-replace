@@ -136,45 +136,11 @@ function showRewriteToast(res) {
   }
 }
 
-const YOUTUBE_EMBED_RE = /^https?:\/\/(?:www\.)?youtube(?:-nocookie)?\.com\/embed\//i;
-
-function buildGlanceReferrerInfo(targetUrl, sourceTab) {
-  try {
-    const ReferrerInfo = Components.Constructor(
-      "@mozilla.org/referrer-info;1",
-      "nsIReferrerInfo",
-      "init"
-    );
-    const policy =
-      Ci.nsIReferrerInfo.STRICT_ORIGIN_WHEN_CROSS_ORIGIN ??
-      Ci.nsIReferrerInfo.EMPTY;
-
-    // Preserve the originating HTTP(S) page as Referer first (e.g. reddit.com ->
-    // youtube.com). Only fall back to youtube.com for YouTube /embed/ links when
-    // opened from a non-HTTP tab (bookmarks, new tab) so Error 153 is avoided.
-    const sourceUri = sourceTab?.linkedBrowser?.currentURI;
-    if (sourceUri && (sourceUri.schemeIs("http") || sourceUri.schemeIs("https"))) {
-      return new ReferrerInfo(policy, true, sourceUri);
-    }
-
-    if (YOUTUBE_EMBED_RE.test(targetUrl)) {
-      return new ReferrerInfo(
-        policy,
-        true,
-        Services.io.newURI("https://www.youtube.com/")
-      );
-    }
-  } catch (e) {
-    console.warn("Zen Glance Regex Replace: could not construct referrerInfo", e);
-  }
-  return null;
-}
-
 /**
  * Intercept the initial document HTTP request of an external Glance tab before
  * any packet leaves to the original host, using nsIHttpChannel.redirectTo().
  */
-function attachOneShotChannelRedirect(browser, tab, targetSpec, rewriteRes, sourceTab = null) {
+function attachOneShotChannelRedirect(browser, tab, targetSpec, rewriteRes) {
   const targetBcId = browser?.browsingContext?.id;
   if (!targetBcId) {
     return;
@@ -223,10 +189,6 @@ function attachOneShotChannelRedirect(browser, tab, targetSpec, rewriteRes, sour
         return;
       }
       try {
-        const referrerInfo = buildGlanceReferrerInfo(targetSpec, sourceTab);
-        if (referrerInfo) {
-          channel.referrerInfo = referrerInfo;
-        }
         channel.redirectTo(Services.io.newURI(targetSpec));
         showRewriteToast(rewriteRes);
       } catch (e) {
@@ -290,31 +252,7 @@ function hookGlanceManager() {
           console.error("Zen Glance Regex Replace: rewrite in openGlance failed", e);
         }
       }
-      let promise;
-      const sourceTab = ownerTab ?? window.gBrowser?.selectedTab;
-      const referrerInfo = rewrittenRes
-        ? buildGlanceReferrerInfo(nextData.url, sourceTab)
-        : null;
-
-      if (referrerInfo && typeof window.gBrowser?.addTab === "function") {
-        const origAddTab = window.gBrowser.addTab;
-        window.gBrowser.addTab = function (uri, options = {}) {
-          window.gBrowser.addTab = origAddTab;
-          const nextOptions = options.referrerInfo
-            ? options
-            : { ...options, referrerInfo };
-          return origAddTab.call(this, uri, nextOptions);
-        };
-        try {
-          promise = origOpenGlance.call(this, nextData, existingTab, ownerTab);
-        } finally {
-          if (window.gBrowser.addTab !== origAddTab) {
-            window.gBrowser.addTab = origAddTab;
-          }
-        }
-      } else {
-        promise = origOpenGlance.call(this, nextData, existingTab, ownerTab);
-      }
+      const promise = origOpenGlance.call(this, nextData, existingTab, ownerTab);
       if (rewrittenRes) {
         promise?.then?.(openedTab => {
           if (openedTab) {
@@ -385,8 +323,7 @@ function hookGlanceManager() {
           browser,
           tab,
           pendingRedirect.targetSpec,
-          pendingRedirect.res,
-          tab.owner
+          pendingRedirect.res
         );
       }
       return result;
@@ -419,8 +356,6 @@ async function openManagerDialog() {
     const mountHost = document.createElementNS(HTML_NS, "div");
     dialogEl.append(mountHost);
 
-    // Close only when both mousedown and click target the dialog backdrop itself
-    // so text selection dragging out of inputs does not dismiss the dialog.
     let mouseDownOnBackdrop = false;
     dialogEl.addEventListener("mousedown", event => {
       mouseDownOnBackdrop = event.target === dialogEl;
@@ -442,7 +377,6 @@ async function openManagerDialog() {
       window,
       store: GlanceRegexStore,
       container: mountHost,
-      showGeneralPrefs: true,
       getActiveTabUrl: () => window.gBrowser?.selectedBrowser?.currentURI?.spec || null,
       onClose: () => dialogEl?.close(),
     });

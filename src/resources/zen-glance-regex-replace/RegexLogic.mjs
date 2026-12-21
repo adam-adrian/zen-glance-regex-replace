@@ -12,15 +12,6 @@ const EXTENDED_ALLOWED_PROTOCOLS = new Set(["http:", "https:", "about:", "ftp:"]
 
 export const RULE_PRESETS = [
   {
-    id: "youtube-embed",
-    name: "YouTube Watch / Shorts -> Embed",
-    pattern: "^https?://(?:www\\.|m\\.)?(?:youtube\\.com/(?:watch\\?(?:[^#]*&)?v=|shorts/)|youtu\\.be/)([A-Za-z0-9_-]{11})(?:[?&#].*)?$",
-    replacement: "https://www.youtube.com/embed/$1",
-    flags: "i",
-    enabled: true,
-    stopOnMatch: true,
-  },
-  {
     id: "gdocs-preview",
     name: "Google Docs / Sheets / Slides -> Preview",
     pattern: "^(https://docs\\.google\\.com/(?:document|spreadsheets|presentation)/d/[^/]+)/(?:edit|view)(?:[?#].*)?$",

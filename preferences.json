@@ -20,9 +20,5 @@
     "label": "Show a toast notification when a Glance URL is rewritten",
     "type": "checkbox",
     "defaultValue": false
-  },
-  {
-    "type": "separator",
-    "label": "Regex Rules"
   }
 ]

@@ -1,4 +1,4 @@
-/* Shared styling for Zen Glance Regex Replace UI (browser modal & Sine settings) */
+/* Clean styling for Zen Glance Regex Replace standalone modal dialog */
 
 dialog#zen-glance-regex-dialog {
   padding: 0;
@@ -6,8 +6,8 @@ dialog#zen-glance-regex-dialog {
   border-radius: calc(var(--zen-border-radius-16, 16px) * var(--zen-squircle-value, 1));
   background: var(--zen-dialog-background, var(--zen-colors-tertiary, light-dark(#fafafa, #1c1c1c)));
   color: light-dark(#15141a, #fbfbfe);
-  width: min(840px, 92vw);
-  max-height: 86vh;
+  width: min(740px, 92vw);
+  max-height: 85vh;
   overflow: auto;
   box-shadow: var(--zen-dialog-box-shadow, 0 18px 48px rgba(0, 0, 0, 0.38));
 }
@@ -17,135 +17,39 @@ dialog#zen-glance-regex-dialog::backdrop {
   backdrop-filter: blur(3px);
 }
 
-dialog#zen-glance-regex-dialog > div {
-  width: 100%;
-  min-width: 0;
-  contain: inline-size;
-}
-
-dialog#zen-glance-regex-dialog .zgr-root {
-  padding: 20px 22px;
-}
-
-/* Sine's dialog uses `width: max-content; min-width: 60vw`. Isolating inline
- * size prevents long regexes or test URLs from resizing the dialog dynamically. */
-.sineItemPreferenceDialogContent > #zen-glance-regex-prefs-mount,
-#zen-glance-regex-prefs-mount {
-  width: 100%;
-  max-width: 100%;
-  min-width: 0;
-  box-sizing: border-box;
-  contain: inline-size;
-}
-
-.sineItemPreferenceDialogContent .zgr-root {
-  margin-top: 10px;
-}
-
 .zgr-root {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  padding: 20px 22px;
   box-sizing: border-box;
-  width: 100%;
-  max-width: 100%;
-  min-width: 0;
-  overflow-x: hidden;
   font-size: 13px;
   line-height: 1.45;
-  color: light-dark(#15141a, #fbfbfe);
-
-  /* Surface & token bridge across about:preferences (brand) and browser.xhtml (platform) */
-  --zgr-surface-card: light-dark(rgba(0, 0, 0, 0.025), rgba(255, 255, 255, 0.035));
-  --zgr-surface-elevated: light-dark(rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.05));
+  --zgr-surface: light-dark(rgba(0, 0, 0, 0.025), rgba(255, 255, 255, 0.035));
+  --zgr-surface-elevated: light-dark(rgba(255, 255, 255, 0.75), rgba(255, 255, 255, 0.055));
   --zgr-input-bg: var(--zen-colors-input-bg, light-dark(rgba(255, 255, 255, 0.85), rgba(0, 0, 0, 0.28)));
   --zgr-border: var(--zen-colors-border-contrast, light-dark(rgba(0, 0, 0, 0.11), rgba(255, 255, 255, 0.11)));
   --zgr-border-strong: var(--zen-colors-border, light-dark(rgba(0, 0, 0, 0.2), rgba(255, 255, 255, 0.18)));
   --zgr-accent: var(--zen-accent-button-background, var(--zen-primary-color, #0060df));
-
-  /* Harmonized native moz-button & moz-toggle tokens */
-  --button-border-radius: calc(var(--zen-border-radius-8, 8px) * var(--zen-squircle-value, 1));
-  --button-font-size: 12.5px;
-  --button-font-size-small: 12px;
-  --button-font-weight: 500;
-  --button-min-height: 32px;
-  --button-min-height-small: 26px;
-  --button-padding-inline: 12px;
-  --button-padding-inline-small: 9px;
-  --button-background-color: light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.08));
-  --button-background-color-hover: light-dark(rgba(0, 0, 0, 0.11), rgba(255, 255, 255, 0.14));
-  --button-background-color-active: light-dark(rgba(0, 0, 0, 0.16), rgba(255, 255, 255, 0.2));
-  --button-text-color: light-dark(#15141a, #fbfbfe);
-  --button-icon-fill: currentColor;
-  --button-icon-stroke: currentColor;
-  --button-background-color-primary: var(--zgr-accent);
-  --button-background-color-primary-hover: color-mix(in srgb, var(--zgr-accent) 88%, white);
-  --button-background-color-primary-active: color-mix(in srgb, var(--zgr-accent) 80%, black);
-  --button-text-color-primary: var(--in-content-primary-button-text-color, light-dark(#ffffff, #15141a));
-  --toggle-background-color: light-dark(rgba(0, 0, 0, 0.14), rgba(255, 255, 255, 0.16));
-  --toggle-background-color-pressed: var(--zgr-accent);
-  --toggle-dot-background-color-on-pressed: light-dark(#ffffff, #15141a);
 }
 
 .zgr-root * {
   box-sizing: border-box;
 }
 
-.zgr-root moz-button {
-  flex-shrink: 0;
-}
-
-.zgr-root moz-button.is-active,
-.zgr-root moz-button.is-open {
-  --button-background-color: color-mix(in srgb, var(--zgr-accent) 18%, transparent);
-  --button-background-color-selected: color-mix(in srgb, var(--zgr-accent) 18%, transparent);
-  --button-border-color: color-mix(in srgb, var(--zgr-accent) 55%, transparent);
-  --button-border-color-selected: color-mix(in srgb, var(--zgr-accent) 55%, transparent);
-}
-
-.zgr-root moz-button.zgr-btn-danger:hover {
-  --button-text-color-ghost-hover: light-dark(#cf222e, #ff7b72);
-  --button-background-color-ghost-hover: light-dark(rgba(207, 34, 46, 0.12), rgba(248, 81, 73, 0.16));
-  --button-text-color-ghost-active: light-dark(#a40e26, #ffa198);
-  --button-background-color-ghost-active: light-dark(rgba(207, 34, 46, 0.18), rgba(248, 81, 73, 0.24));
-}
-
-.zgr-inline-icon {
-  display: inline-block;
-  width: 15px;
-  height: 15px;
-  flex-shrink: 0;
-  background-color: currentColor;
-  -webkit-mask-image: var(--zgr-icon);
-  mask-image: var(--zgr-icon);
-  -webkit-mask-size: contain;
-  mask-size: contain;
-  -webkit-mask-repeat: no-repeat;
-  mask-repeat: no-repeat;
-  -webkit-mask-position: center;
-  mask-position: center;
-  opacity: 0.78;
-}
-
-/* Header (standalone browser dialog) */
 .zgr-header {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  padding-bottom: 12px;
+  padding-bottom: 10px;
   border-bottom: 1px solid var(--zgr-border);
-}
-
-.zgr-header-text {
-  min-width: 0;
 }
 
 .zgr-title {
   margin: 0;
   font-size: 16px;
   font-weight: 600;
-  letter-spacing: -0.01em;
 }
 
 .zgr-subtitle {
@@ -158,90 +62,11 @@ dialog#zen-glance-regex-dialog .zgr-root {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-shrink: 0;
-}
-
-/* Preferences card (standalone browser dialog) */
-.zgr-prefs-card {
-  display: flex;
-  flex-direction: column;
-  border-radius: calc(var(--zen-border-radius-10, 10px) * var(--zen-squircle-value, 1));
-  border: 1px solid var(--zgr-border);
-  background: var(--zgr-surface-card);
-  overflow: hidden;
-}
-
-.zgr-pref-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 10px 14px;
-}
-
-.zgr-pref-row + .zgr-pref-row {
-  border-top: 1px solid var(--zgr-border);
-}
-
-.zgr-pref-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-}
-
-.zgr-pref-label {
-  font-size: 13px;
-  font-weight: 500;
-}
-
-.zgr-pref-desc {
-  font-size: 11.5px;
-  opacity: 0.68;
-}
-
-/* Toolbar */
-.zgr-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.zgr-toolbar-group {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.zgr-toolbar-utilities {
-  margin-left: auto;
-}
-
-.zgr-toolbar-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding-inline-end: 4px;
-  font-size: 12px;
-  opacity: 0.72;
-}
-
-.zgr-rules-count:not(:empty) + .zgr-status::before {
-  content: "·";
-  margin-inline-end: 8px;
-  opacity: 0.6;
 }
 
 .zgr-status {
   font-size: 12px;
   opacity: 0.72;
-}
-
-.zgr-status.is-saving {
-  opacity: 0.95;
 }
 
 .zgr-status.is-dirty {
@@ -254,109 +79,90 @@ dialog#zen-glance-regex-dialog .zgr-root {
   color: light-dark(#cf222e, #ff7b72);
 }
 
-/* Remote change banner */
-.zgr-remote-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 9px 12px;
-  border-radius: calc(var(--zen-border-radius-8, 8px) * var(--zen-squircle-value, 1));
-  border: 1px solid light-dark(rgba(154, 103, 0, 0.35), rgba(210, 153, 34, 0.4));
-  background: light-dark(rgba(154, 103, 0, 0.1), rgba(210, 153, 34, 0.14));
-  font-size: 12px;
-}
-
-/* Cards & Drawers */
-.zgr-card {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 13px 14px;
-  border-radius: calc(var(--zen-border-radius-10, 10px) * var(--zen-squircle-value, 1));
-  border: 1px solid var(--zgr-border);
-  background: var(--zgr-surface-card);
-}
-
-.zgr-drawer {
-  background: var(--zgr-surface-elevated);
-}
-
-.zgr-section-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.zgr-section-title-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-}
-
-.zgr-section-title {
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  opacity: 0.86;
-}
-
-.zgr-section-subtitle {
-  font-size: 11.5px;
-  font-weight: 500;
-  opacity: 0.72;
-}
-
-/* Tester Drawer */
-.zgr-tester-output-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.zgr-tester-output {
-  flex: 1;
-  min-width: 0;
-  padding: 8px 10px;
-  border-radius: calc(var(--zen-border-radius-6, 6px) * var(--zen-squircle-value, 1));
-  border: 1px solid var(--zgr-border);
-  background: var(--zgr-input-bg);
-  font-size: 12px;
-  word-break: break-all;
-}
-
-.zgr-tester-output.is-changed {
-  border-color: light-dark(rgba(27, 127, 66, 0.75), rgba(63, 185, 80, 0.75));
-  background: light-dark(rgba(27, 127, 66, 0.06), rgba(63, 185, 80, 0.08));
-}
-
-.zgr-tester-output.is-error {
-  border-color: light-dark(#cf222e, #f85149);
-}
-
-.zgr-tester-meta {
+.zgr-prefs-strip {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 16px;
+  padding: 8px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--zgr-border);
+  background: var(--zgr-surface);
 }
 
-.zgr-tester-chain {
-  font-size: 11.5px;
+.zgr-pref-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.zgr-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.zgr-toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.zgr-tester {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--zgr-border);
+  background: var(--zgr-surface);
+}
+
+.zgr-tester-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.zgr-tester-out {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.zgr-tester-result {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  opacity: 0.78;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.zgr-tester-result.is-changed {
+  opacity: 1;
   color: light-dark(#116329, #7ee787);
-  opacity: 0.92;
 }
 
-/* Pills & Badges */
+.zgr-tester-result.is-error {
+  opacity: 1;
+  color: light-dark(#cf222e, #ff7b72);
+}
+
 .zgr-pill {
   display: inline-flex;
   align-items: center;
   padding: 2px 8px;
-  border-radius: var(--zen-border-radius-pill, 999px);
+  border-radius: 999px;
   font-size: 11px;
   font-weight: 500;
-  line-height: 1.35;
-  background: light-dark(rgba(0, 0, 0, 0.07), rgba(255, 255, 255, 0.1));
+  flex-shrink: 0;
+  background: light-dark(rgba(0, 0, 0, 0.08), rgba(255, 255, 255, 0.1));
 }
 
 .zgr-pill[hidden] {
@@ -368,36 +174,24 @@ dialog#zen-glance-regex-dialog .zgr-root {
   color: light-dark(#116329, #7ee787);
 }
 
-.zgr-pill.is-warn {
-  background: light-dark(rgba(154, 103, 0, 0.14), rgba(210, 153, 34, 0.2));
-  color: light-dark(#7d4e00, #f2cc60);
-}
-
 .zgr-pill.is-error {
   background: light-dark(rgba(207, 34, 46, 0.14), rgba(248, 81, 73, 0.22));
   color: light-dark(#a40e26, #ffa198);
 }
 
-.zgr-chain-badge {
-  opacity: 0.85;
-}
-
-/* Inputs */
-.zgr-input,
-.zgr-textarea {
+.zgr-input {
   width: 100%;
+  min-width: 0;
   font: inherit;
   font-size: 12.5px;
   padding: 7px 10px;
-  border-radius: calc(var(--zen-border-radius-6, 6px) * var(--zen-squircle-value, 1));
+  border-radius: 6px;
   border: 1px solid var(--zgr-border-strong);
   background: var(--zgr-input-bg);
   color: inherit;
-  transition: border-color 0.12s ease, outline-color 0.12s ease;
 }
 
-.zgr-input:focus,
-.zgr-textarea:focus {
+.zgr-input:focus {
   outline: 2px solid var(--zgr-accent);
   outline-offset: -1px;
   border-color: transparent;
@@ -408,127 +202,20 @@ dialog#zen-glance-regex-dialog .zgr-root {
   font-size: 12px;
 }
 
-/* Import / Export Drawer */
-.zgr-io-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.zgr-spacer {
-  flex: 1;
-}
-
-.zgr-io-status {
-  font-size: 12px;
-  opacity: 0.85;
-}
-
-.zgr-io-status:empty {
-  display: none;
-}
-
-.zgr-io-status.is-error {
-  color: light-dark(#cf222e, #ff7b72);
-}
-
-/* Quick Guide Drawer */
-.zgr-guide-steps {
-  margin: 0;
-  padding-inline-start: 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 12.5px;
-  opacity: 0.9;
-}
-
-.zgr-guide-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
-  gap: 8px;
-}
-
-.zgr-guide-cheat {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 8px 10px;
-  border-radius: calc(var(--zen-border-radius-8, 8px) * var(--zen-squircle-value, 1));
-  border: 1px solid var(--zgr-border);
-  background: var(--zgr-surface-card);
-}
-
-.zgr-guide-token {
-  font-weight: 600;
-  color: var(--zgr-accent);
-}
-
-.zgr-guide-desc {
-  font-size: 11.5px;
-  opacity: 0.78;
-}
-
-.zgr-guide-examples {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.zgr-guide-example {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding: 9px 11px;
-  border-radius: calc(var(--zen-border-radius-8, 8px) * var(--zen-squircle-value, 1));
-  border: 1px solid var(--zgr-border);
-  background: var(--zgr-surface-card);
-  min-width: 0;
-}
-
-.zgr-guide-ex-title {
-  font-size: 12.5px;
-  font-weight: 600;
-}
-
-.zgr-guide-ex-urls {
-  font-size: 11.5px;
-  color: light-dark(#116329, #7ee787);
-  word-break: break-all;
-}
-
-.zgr-guide-ex-code {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  font-size: 11px;
-  opacity: 0.76;
-  word-break: break-all;
-}
-
-/* Rules List & Cards */
 .zgr-rules-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  min-width: 0;
 }
 
 .zgr-rule-card {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  min-width: 0;
-  padding: 11px 13px;
-  border-radius: calc(var(--zen-border-radius-10, 10px) * var(--zen-squircle-value, 1));
+  padding: 10px 12px;
+  border-radius: 10px;
   border: 1px solid var(--zgr-border);
-  background: var(--zgr-surface-card);
-  transition: border-color 0.12s ease, background-color 0.12s ease, opacity 0.12s ease;
-}
-
-.zgr-rule-card:hover {
-  border-color: var(--zgr-border-strong);
+  background: var(--zgr-surface);
 }
 
 .zgr-rule-card.is-expanded {
@@ -551,7 +238,7 @@ dialog#zen-glance-regex-dialog .zgr-root {
 .zgr-rule-summary {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
 }
 
@@ -560,16 +247,8 @@ dialog#zen-glance-regex-dialog .zgr-root {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
   cursor: pointer;
-  border-radius: calc(var(--zen-border-radius-6, 6px) * var(--zen-squircle-value, 1));
-  padding: 2px 4px;
-  margin: -2px -4px;
-}
-
-.zgr-summary-main:focus-visible {
-  outline: 2px solid var(--zgr-accent);
-  outline-offset: 2px;
 }
 
 .zgr-summary-heading {
@@ -582,14 +261,11 @@ dialog#zen-glance-regex-dialog .zgr-root {
 .zgr-rule-index {
   font-size: 11px;
   font-weight: 600;
-  font-variant-numeric: tabular-nums;
   opacity: 0.55;
-  flex-shrink: 0;
 }
 
 .zgr-summary-title {
   font-weight: 600;
-  font-size: 13px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -606,23 +282,29 @@ dialog#zen-glance-regex-dialog .zgr-root {
 .zgr-rule-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   flex-shrink: 0;
 }
 
-/* Rule Editor */
 .zgr-rule-editor {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding-top: 10px;
+  gap: 9px;
+  padding-top: 9px;
   border-top: 1px solid var(--zgr-border);
 }
 
 .zgr-pattern-row {
   display: flex;
-  gap: 10px;
+  gap: 8px;
   align-items: flex-end;
+}
+
+.zgr-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
 }
 
 .zgr-field-grow {
@@ -630,15 +312,8 @@ dialog#zen-glance-regex-dialog .zgr-root {
 }
 
 .zgr-field-flags {
-  width: 78px;
+  width: 72px;
   flex-shrink: 0;
-}
-
-.zgr-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
 }
 
 .zgr-field-label {
@@ -654,16 +329,6 @@ dialog#zen-glance-regex-dialog .zgr-root {
 .zgr-rule-feedback {
   font-size: 11.5px;
   opacity: 0.7;
-  word-break: break-all;
-}
-
-.zgr-rule-feedback.is-match {
-  opacity: 1;
-  color: light-dark(#116329, #7ee787);
-}
-
-.zgr-rule-feedback.is-muted {
-  opacity: 0.66;
 }
 
 .zgr-rule-feedback.is-error {
@@ -675,82 +340,32 @@ dialog#zen-glance-regex-dialog .zgr-root {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding-top: 4px;
+  gap: 8px;
 }
 
-.zgr-rule-footer-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.zgr-stop-control {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-
-.zgr-stop-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-}
-
-.zgr-stop-label {
-  font-size: 12.5px;
-  font-weight: 500;
-}
-
-.zgr-stop-hint {
-  font-size: 11px;
-  opacity: 0.65;
-}
-
-/* Empty state */
 .zgr-empty {
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
-  gap: 12px;
-  padding: 28px 20px;
-  border-radius: calc(var(--zen-border-radius-12, 12px) * var(--zen-squircle-value, 1));
+  gap: 10px;
+  padding: 24px 16px;
+  border-radius: 10px;
   border: 1px dashed var(--zgr-border-strong);
-  background: var(--zgr-surface-card);
-}
-
-.zgr-empty-icon {
-  width: 24px;
-  height: 24px;
-  opacity: 0.5;
-}
-
-.zgr-empty-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  max-width: 440px;
 }
 
 .zgr-empty-title {
   margin: 0;
-  font-size: 13.5px;
   font-weight: 600;
 }
 
 .zgr-empty-desc {
   margin: 0;
   font-size: 12px;
-  opacity: 0.72;
+  opacity: 0.75;
 }
 
 .zgr-empty-actions {
   display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
   gap: 8px;
 }
