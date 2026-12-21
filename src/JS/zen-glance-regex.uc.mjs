@@ -149,17 +149,20 @@ function buildGlanceReferrerInfo(targetUrl, sourceTab) {
       Ci.nsIReferrerInfo.STRICT_ORIGIN_WHEN_CROSS_ORIGIN ??
       Ci.nsIReferrerInfo.EMPTY;
 
-    // YouTube /embed/ rejects requests lacking an HTTP Referer with Error 153,
-    // and Zen Glance opens tabs without referrerInfo. Use the embed origin so
-    // same-origin Referer is always preserved even under strict privacy settings.
-    if (YOUTUBE_EMBED_RE.test(targetUrl)) {
-      const embedOrigin = `${new URL(targetUrl).origin}/`;
-      return new ReferrerInfo(policy, true, Services.io.newURI(embedOrigin));
-    }
-
+    // Preserve the originating HTTP(S) page as Referer first (e.g. reddit.com ->
+    // youtube.com). Only fall back to youtube.com for YouTube /embed/ links when
+    // opened from a non-HTTP tab (bookmarks, new tab) so Error 153 is avoided.
     const sourceUri = sourceTab?.linkedBrowser?.currentURI;
     if (sourceUri && (sourceUri.schemeIs("http") || sourceUri.schemeIs("https"))) {
       return new ReferrerInfo(policy, true, sourceUri);
+    }
+
+    if (YOUTUBE_EMBED_RE.test(targetUrl)) {
+      return new ReferrerInfo(
+        policy,
+        true,
+        Services.io.newURI("https://www.youtube.com/")
+      );
     }
   } catch (e) {
     console.warn("Zen Glance Regex Replace: could not construct referrerInfo", e);

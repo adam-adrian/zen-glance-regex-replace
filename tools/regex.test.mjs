@@ -263,15 +263,15 @@ test("all built-in presets compile, match expected URLs, and avoid self-loops", 
   const yt = createRuleFromPreset("youtube-embed");
   assert.equal(
     applyRegexRules("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=12s", [yt]).url,
-    "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ"
+    "https://www.youtube.com/embed/dQw4w9WgXcQ"
   );
   assert.equal(
     applyRegexRules("https://youtu.be/dQw4w9WgXcQ?si=abc", [yt]).url,
-    "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ"
+    "https://www.youtube.com/embed/dQw4w9WgXcQ"
   );
   assert.equal(
     applyRegexRules("https://m.youtube.com/shorts/dQw4w9WgXcQ?feature=share", [yt]).url,
-    "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ"
+    "https://www.youtube.com/embed/dQw4w9WgXcQ"
   );
 
   const gdocs = createRuleFromPreset("gdocs-preview");

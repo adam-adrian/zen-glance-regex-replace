@@ -57,9 +57,9 @@ You can open the Rule Manager from any of these three places (all stay synced):
 ### 1. YouTube Watch / Shorts → Clean Embed Player
 - **Match URL**: `^https?://(?:www\.|m\.)?(?:youtube\.com/(?:watch\?(?:[^#]*&)?v=|shorts/)|youtu\.be/)([A-Za-z0-9_-]{11})(?:[?&#].*)?$`
 - **Flags**: `i`
-- **Rewrite to**: `https://www.youtube-nocookie.com/embed/$1`
+- **Rewrite to**: `https://www.youtube.com/embed/$1`
 - **Before**: `https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=12s`
-- **After**: `https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ`
+- **After**: `https://www.youtube.com/embed/dQw4w9WgXcQ`
 
 ### 2. Google Docs / Sheets / Slides → Clean Preview
 - **Match URL**: `^(https://docs\.google\.com/(?:document|spreadsheets|presentation)/d/[^/]+)/(?:edit|view)(?:[?#].*)?$`
