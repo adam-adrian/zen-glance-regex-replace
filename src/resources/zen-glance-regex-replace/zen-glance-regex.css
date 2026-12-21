@@ -20,16 +20,22 @@ dialog#zen-glance-regex-dialog::backdrop {
 dialog#zen-glance-regex-dialog > div {
   width: 100%;
   min-width: 0;
+  contain: inline-size;
 }
 
 dialog#zen-glance-regex-dialog .zgr-root {
   padding: 20px 22px;
 }
 
+/* Sine's dialog uses `width: max-content; min-width: 60vw`. Isolating inline
+ * size prevents long regexes or test URLs from resizing the dialog dynamically. */
+.sineItemPreferenceDialogContent > #zen-glance-regex-prefs-mount,
 #zen-glance-regex-prefs-mount {
   width: 100%;
+  max-width: 100%;
   min-width: 0;
   box-sizing: border-box;
+  contain: inline-size;
 }
 
 .sineItemPreferenceDialogContent .zgr-root {
@@ -44,6 +50,7 @@ dialog#zen-glance-regex-dialog .zgr-root {
   width: 100%;
   max-width: 100%;
   min-width: 0;
+  overflow-x: hidden;
   font-size: 13px;
   line-height: 1.45;
   color: light-dark(#15141a, #fbfbfe);
@@ -237,6 +244,11 @@ dialog#zen-glance-regex-dialog .zgr-root {
   opacity: 0.95;
 }
 
+.zgr-status.is-dirty {
+  opacity: 1;
+  color: light-dark(#9a6700, #f2cc60);
+}
+
 .zgr-status.is-error {
   opacity: 1;
   color: light-dark(#cf222e, #ff7b72);
@@ -426,12 +438,14 @@ dialog#zen-glance-regex-dialog .zgr-root {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
 }
 
 .zgr-rule-card {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
   padding: 11px 13px;
   border-radius: calc(var(--zen-border-radius-10, 10px) * var(--zen-squircle-value, 1));
   border: 1px solid var(--zgr-border);
@@ -589,6 +603,13 @@ dialog#zen-glance-regex-dialog .zgr-root {
   justify-content: space-between;
   gap: 12px;
   padding-top: 4px;
+}
+
+.zgr-rule-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .zgr-stop-control {

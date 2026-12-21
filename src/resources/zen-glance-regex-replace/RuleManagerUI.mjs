@@ -92,8 +92,10 @@ export class RuleManagerUI {
   #instanceId = createRuleId();
   #rules = [];
   #expandedIds = new Set();
+  #drafts = new Map();
+  #newRuleIds = new Set();
+  #dirty = false;
   #testUrl = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
-  #saveTimer = null;
   #testerTimer = null;
   #destroyed = false;
   #testerOpen = false;
@@ -195,7 +197,7 @@ export class RuleManagerUI {
             this.#rootEl &&
             this.#doc.activeElement &&
             this.#rootEl.contains(this.#doc.activeElement);
-          if (this.#saveTimer || hasFocusInside) {
+          if (this.#dirty || hasFocusInside) {
             this.#showRemoteBanner();
             return;
           }
@@ -215,9 +217,8 @@ export class RuleManagerUI {
       this.#win.clearTimeout(this.#testerTimer);
       this.#testerTimer = null;
     }
-    if (this.#saveTimer) {
-      this.#win.clearTimeout(this.#saveTimer);
-      this.#saveTimer = null;
+    if (this.#dirty || this.#newRuleIds.size > 0) {
+      this.#commitAllDrafts();
       void this.#flushSave();
     }
     if (this.#observer) {
@@ -230,18 +231,22 @@ export class RuleManagerUI {
       this.#presetPopupEl?.hidePopup?.();
     } catch {}
     this.#presetPopupEl = null;
+    this.#drafts.clear();
+    this.#newRuleIds.clear();
     this.#ruleCardRefs.clear();
     this.#rootEl?.remove();
     this.#rootEl = null;
   }
 
   flushPendingSave() {
-    if (this.#destroyed || !this.#saveTimer) {
+    if (this.#destroyed) {
       return;
     }
-    this.#win.clearTimeout(this.#saveTimer);
-    this.#saveTimer = null;
-    void this.#flushSave();
+    if (this.#dirty || this.#newRuleIds.size > 0) {
+      this.#commitAllDrafts();
+      this.#renderRules();
+      void this.#flushSave();
+    }
   }
 
   reloadFromStore() {
@@ -249,7 +254,7 @@ export class RuleManagerUI {
       return;
     }
     this.#syncPrefInputs();
-    if (this.#saveTimer) {
+    if (this.#dirty) {
       return;
     }
     this.#applyRemoteReload();
@@ -257,6 +262,10 @@ export class RuleManagerUI {
 
   #applyRemoteReload() {
     this.#hideRemoteBanner();
+    this.#drafts.clear();
+    this.#newRuleIds.clear();
+    this.#expandedIds.clear();
+    this.#setDirtyStatus(false);
     this.#rules = normalizeRules(this.#store.rules);
     this.#renderRules();
     this.#updateRuleCount();
@@ -266,6 +275,84 @@ export class RuleManagerUI {
     if (this.#ioOpen && this.#ioTextareaEl) {
       this.#ioTextareaEl.value = exportRulesJson(this.#rules);
     }
+  }
+
+  #getPreviewRules() {
+    return this.#rules.map(r => this.#drafts.get(r.id) || r);
+  }
+
+  #setDirtyStatus(dirty) {
+    this.#dirty = !!dirty;
+    if (this.#statusEl && !this.#statusEl.classList.contains("is-saving")) {
+      this.#statusEl.classList.remove("is-error");
+      this.#statusEl.classList.toggle("is-dirty", this.#dirty);
+      this.#statusEl.textContent = this.#dirty ? "Unsaved" : "Saved";
+    }
+  }
+
+  #openDraft(rule) {
+    if (!this.#drafts.has(rule.id)) {
+      this.#drafts.set(rule.id, { ...rule });
+    }
+    this.#expandedIds.add(rule.id);
+  }
+
+  #commitDraft(ruleId) {
+    const draft = this.#drafts.get(ruleId);
+    const idx = this.#rules.findIndex(r => r.id === ruleId);
+    this.#drafts.delete(ruleId);
+    this.#newRuleIds.delete(ruleId);
+    this.#expandedIds.delete(ruleId);
+    if (draft && idx !== -1) {
+      this.#rules[idx] = { ...draft };
+      return true;
+    }
+    return false;
+  }
+
+  #commitAllDrafts() {
+    let changed = false;
+    for (let i = this.#rules.length - 1; i >= 0; i--) {
+      const rule = this.#rules[i];
+      const draft = this.#drafts.get(rule.id);
+      if (
+        this.#newRuleIds.has(rule.id) &&
+        draft &&
+        !draft.pattern.trim() &&
+        !draft.replacement.trim() &&
+        !draft.name.trim()
+      ) {
+        this.#rules.splice(i, 1);
+        this.#drafts.delete(rule.id);
+        this.#newRuleIds.delete(rule.id);
+        this.#expandedIds.delete(rule.id);
+        changed = true;
+        continue;
+      }
+      if (draft) {
+        this.#rules[i] = { ...draft };
+        changed = true;
+      }
+      this.#drafts.delete(rule.id);
+      this.#newRuleIds.delete(rule.id);
+    }
+    if (this.#drafts.size === 0) {
+      this.#setDirtyStatus(false);
+    }
+    return changed;
+  }
+
+  #discardDraft(ruleId) {
+    this.#drafts.delete(ruleId);
+    this.#expandedIds.delete(ruleId);
+    if (this.#newRuleIds.has(ruleId)) {
+      this.#newRuleIds.delete(ruleId);
+      const idx = this.#rules.findIndex(r => r.id === ruleId);
+      if (idx !== -1) {
+        this.#rules.splice(idx, 1);
+      }
+    }
+    this.#setDirtyStatus(this.#drafts.size > 0);
   }
 
   #showRemoteBanner() {
@@ -396,10 +483,6 @@ export class RuleManagerUI {
       size: "small",
       label: "Reload Rules",
       onClick: () => {
-        if (this.#saveTimer) {
-          this.#win.clearTimeout(this.#saveTimer);
-          this.#saveTimer = null;
-        }
         this.#applyRemoteReload();
       },
     });
@@ -546,11 +629,13 @@ export class RuleManagerUI {
     if (!rule || this.#rules.length >= MAX_RULES) {
       return;
     }
+    this.#commitAllDrafts();
     this.#rules.push(rule);
-    this.#onRulesMutated({ rerender: true, immediate: true });
+    this.#saveRules({ rerender: true });
   }
 
   #addAllMissingPresets() {
+    this.#commitAllDrafts();
     const existingKeys = new Set(this.#rules.map(r => `${r.pattern}\0${r.replacement}`));
     let added = 0;
     for (const preset of RULE_PRESETS) {
@@ -569,7 +654,7 @@ export class RuleManagerUI {
       }
     }
     if (added > 0) {
-      this.#onRulesMutated({ rerender: true, immediate: true });
+      this.#saveRules({ rerender: true });
     }
   }
 
@@ -833,10 +918,12 @@ export class RuleManagerUI {
       this.#setIoStatus(res.error, true);
       return;
     }
+    this.#drafts.clear();
+    this.#newRuleIds.clear();
+    this.#expandedIds.clear();
     if (replaceAll) {
       this.#rules = res.rules;
-      this.#expandedIds.clear();
-      this.#onRulesMutated({ rerender: true, immediate: true });
+      this.#saveRules({ rerender: true });
       this.#setIoStatus(`Replaced with ${res.rules.length} rule(s).`, false);
       return;
     }
@@ -846,7 +933,7 @@ export class RuleManagerUI {
     const addedCount = Math.max(0, merged.length - prevCount);
     const droppedCount = res.rules.length - addedCount;
     this.#rules = merged;
-    this.#onRulesMutated({ rerender: true, immediate: true });
+    this.#saveRules({ rerender: true });
     if (droppedCount > 0) {
       this.#setIoStatus(
         `Appended ${addedCount} rule(s) (${droppedCount} skipped: limit is ${MAX_RULES}).`,
@@ -904,7 +991,7 @@ export class RuleManagerUI {
       return;
     }
     const id = createRuleId();
-    this.#rules.push({
+    const blank = {
       id,
       name: "",
       pattern: "",
@@ -912,9 +999,13 @@ export class RuleManagerUI {
       flags: "i",
       enabled: true,
       stopOnMatch: true,
-    });
-    this.#expandedIds.add(id);
-    this.#onRulesMutated({ rerender: true, immediate: true });
+    };
+    this.#rules.push(blank);
+    this.#newRuleIds.add(id);
+    this.#openDraft(blank);
+    this.#setDirtyStatus(true);
+    this.#updateRuleCount();
+    this.#renderRules();
     const refs = this.#ruleCardRefs.get(id);
     refs?.patternInput?.focus();
   }
@@ -987,31 +1078,40 @@ export class RuleManagerUI {
 
   #buildRuleCard(rule, index) {
     const doc = this.#doc;
-    const compiledInitial = compileRule(rule);
-    const isInvalidInitial = rule.pattern.length > 0 && !compiledInitial.ok;
-    if (isInvalidInitial) {
-      this.#expandedIds.add(rule.id);
-    }
     const isExpanded = this.#expandedIds.has(rule.id);
+    if (isExpanded && !this.#drafts.has(rule.id)) {
+      this.#openDraft(rule);
+    }
+    const activeRule = isExpanded ? this.#drafts.get(rule.id) : rule;
+    const compiledInitial = compileRule(activeRule);
+    const isInvalidInitial = activeRule.pattern.length > 0 && !compiledInitial.ok;
 
     const card = h(doc, "div", {
-      className: `zgr-rule-card${rule.enabled ? "" : " is-disabled"}${isExpanded ? " is-expanded" : ""}`,
+      className: `zgr-rule-card${activeRule.enabled ? "" : " is-disabled"}${isExpanded ? " is-expanded" : ""}`,
     });
 
     const enabledToggle = h(doc, "moz-toggle", {
       className: "zgr-rule-enable",
-      pressed: rule.enabled,
-      ariaLabel: `Enable ${rule.name.trim() || `Rule #${index + 1}`}`,
+      pressed: activeRule.enabled,
+      ariaLabel: `Enable ${activeRule.name.trim() || `Rule #${index + 1}`}`,
       title: "Enable or disable this rule",
     });
     enabledToggle.addEventListener("toggle", () => {
-      rule.enabled = enabledToggle.pressed;
-      card.classList.toggle("is-disabled", !rule.enabled);
+      activeRule.enabled = enabledToggle.pressed;
+      rule.enabled = activeRule.enabled;
+      card.classList.toggle("is-disabled", !activeRule.enabled);
       this.#updateRuleCount();
-      this.#onRulesMutated({ rerender: false, immediate: true });
+      if (!isExpanded) {
+        this.#saveRules({ rerender: false });
+      } else {
+        this.#setDirtyStatus(true);
+        if (this.#testerOpen) {
+          this.#evaluateTester();
+        }
+      }
     });
 
-    const titleText = rule.name.trim() || `Rule #${index + 1}`;
+    const titleText = activeRule.name.trim() || `Rule #${index + 1}`;
     const indexPill = h(doc, "span", {
       className: "zgr-rule-index",
       textContent: `#${index + 1}`,
@@ -1024,13 +1124,13 @@ export class RuleManagerUI {
       className: "zgr-pill zgr-chain-badge",
       textContent: "Chain",
       title: "Continues to subsequent rules after matching",
-      hidden: rule.stopOnMatch ? "hidden" : null,
+      hidden: activeRule.stopOnMatch ? "hidden" : null,
     });
     const badgeEl = h(doc, "span", { className: "zgr-pill zgr-rule-badge", hidden: "hidden" });
 
     const summaryPreviewEl = h(doc, "span", {
       className: "zgr-summary-preview zgr-mono",
-      textContent: this.#formatSummaryPreview(rule),
+      textContent: this.#formatSummaryPreview(activeRule),
     });
 
     const summaryText = h(
@@ -1055,13 +1155,14 @@ export class RuleManagerUI {
 
     const toggleExpand = () => {
       if (this.#expandedIds.has(rule.id)) {
-        this.#expandedIds.delete(rule.id);
+        this.#commitDraft(rule.id);
+        this.#saveRules({ rerender: true });
       } else {
-        this.#expandedIds.add(rule.id);
-      }
-      this.#renderRules();
-      if (this.#testerOpen) {
-        this.#evaluateTester();
+        this.#openDraft(rule);
+        this.#renderRules();
+        if (this.#testerOpen) {
+          this.#evaluateTester();
+        }
       }
     };
 
@@ -1074,7 +1175,7 @@ export class RuleManagerUI {
     });
 
     const editBtn = this.#makeButton({
-      type: isExpanded ? "default" : "ghost",
+      type: isExpanded ? "primary" : "ghost",
       size: "small",
       label: isExpanded ? "Done" : "Edit",
       iconSrc: isExpanded ? ICONS.check : ICONS.edit,
@@ -1109,10 +1210,18 @@ export class RuleManagerUI {
       title: "Delete rule",
       ariaLabel: "Delete rule",
       onClick: () => {
+        const wasNewOnly = this.#newRuleIds.has(rule.id) && this.#drafts.size <= 1;
+        this.#drafts.delete(rule.id);
+        this.#newRuleIds.delete(rule.id);
         this.#expandedIds.delete(rule.id);
         this.#rules.splice(index, 1);
-        this.#updateRuleCount();
-        this.#onRulesMutated({ rerender: true, immediate: true });
+        if (wasNewOnly && !this.#dirty) {
+          this.#updateRuleCount();
+          this.#renderRules();
+          return;
+        }
+        this.#commitAllDrafts();
+        this.#saveRules({ rerender: true });
       },
     });
 
@@ -1129,19 +1238,19 @@ export class RuleManagerUI {
       const nameInput = h(doc, "input", {
         type: "text",
         className: "zgr-input",
-        value: rule.name,
+        value: activeRule.name,
         placeholder: `Rule #${index + 1} (optional name)`,
       });
       nameInput.addEventListener("input", () => {
-        rule.name = nameInput.value;
-        summaryTitleEl.textContent = rule.name.trim() || `Rule #${index + 1}`;
-        this.#onRulesMutated({ rerender: false, immediate: false });
+        activeRule.name = nameInput.value;
+        summaryTitleEl.textContent = activeRule.name.trim() || `Rule #${index + 1}`;
+        this.#onDraftInput();
       });
 
       patternInput = h(doc, "input", {
         type: "text",
         className: "zgr-input zgr-mono",
-        value: rule.pattern,
+        value: activeRule.pattern,
         placeholder: "^https?://example\\.com/(.*)$",
         spellcheck: "false",
       });
@@ -1149,7 +1258,7 @@ export class RuleManagerUI {
       const flagsInput = h(doc, "input", {
         type: "text",
         className: "zgr-input zgr-mono zgr-flags-input",
-        value: rule.flags,
+        value: activeRule.flags,
         placeholder: "i",
         maxlength: "6",
         spellcheck: "false",
@@ -1159,7 +1268,7 @@ export class RuleManagerUI {
       const replaceInput = h(doc, "input", {
         type: "text",
         className: "zgr-input zgr-mono",
-        value: rule.replacement,
+        value: activeRule.replacement,
         placeholder: "https://target.example/$1",
         spellcheck: "false",
       });
@@ -1167,8 +1276,8 @@ export class RuleManagerUI {
       feedbackEl = h(doc, "div", { className: "zgr-rule-feedback" });
 
       const syncValidation = () => {
-        const compiled = compileRule(rule);
-        if (!rule.pattern) {
+        const compiled = compileRule(activeRule);
+        if (!activeRule.pattern) {
           card.classList.remove("has-error");
           feedbackEl.className = "zgr-rule-feedback";
           feedbackEl.textContent = "Supports $1, $<name>, $&, and $$ replacement tokens.";
@@ -1178,41 +1287,41 @@ export class RuleManagerUI {
           feedbackEl.textContent = compiled.error;
         } else {
           card.classList.remove("has-error");
-          this.#updateExpandedRuleFeedback(rule, feedbackEl);
+          this.#updateExpandedRuleFeedback(activeRule, feedbackEl);
         }
       };
 
       patternInput.addEventListener("input", () => {
-        rule.pattern = patternInput.value;
-        summaryPreviewEl.textContent = this.#formatSummaryPreview(rule);
+        activeRule.pattern = patternInput.value;
+        summaryPreviewEl.textContent = this.#formatSummaryPreview(activeRule);
         syncValidation();
-        this.#onRulesMutated({ rerender: false, immediate: false });
+        this.#onDraftInput();
       });
 
       flagsInput.addEventListener("input", () => {
-        rule.flags = sanitizeFlags(flagsInput.value);
+        activeRule.flags = sanitizeFlags(flagsInput.value);
         syncValidation();
-        this.#onRulesMutated({ rerender: false, immediate: false });
+        this.#onDraftInput();
       });
       flagsInput.addEventListener("blur", () => {
-        flagsInput.value = rule.flags;
+        flagsInput.value = activeRule.flags;
       });
 
       replaceInput.addEventListener("input", () => {
-        rule.replacement = replaceInput.value;
-        summaryPreviewEl.textContent = this.#formatSummaryPreview(rule);
+        activeRule.replacement = replaceInput.value;
+        summaryPreviewEl.textContent = this.#formatSummaryPreview(activeRule);
         syncValidation();
-        this.#onRulesMutated({ rerender: false, immediate: false });
+        this.#onDraftInput();
       });
 
       const stopToggle = h(doc, "moz-toggle", {
-        pressed: rule.stopOnMatch,
+        pressed: activeRule.stopOnMatch,
         ariaLabel: "Stop running later rules if this matches",
       });
       stopToggle.addEventListener("toggle", () => {
-        rule.stopOnMatch = stopToggle.pressed;
-        chainBadgeEl.toggleAttribute("hidden", rule.stopOnMatch);
-        this.#onRulesMutated({ rerender: false, immediate: true });
+        activeRule.stopOnMatch = stopToggle.pressed;
+        chainBadgeEl.toggleAttribute("hidden", activeRule.stopOnMatch);
+        this.#onDraftInput({ immediateTester: true });
       });
 
       const stopControl = h(doc, "div", { className: "zgr-stop-control" }, [
@@ -1226,6 +1335,20 @@ export class RuleManagerUI {
         ]),
       ]);
 
+      const cancelBtn = this.#makeButton({
+        type: "ghost",
+        size: "small",
+        label: "Cancel",
+        onClick: () => {
+          this.#discardDraft(rule.id);
+          this.#updateRuleCount();
+          this.#renderRules();
+          if (this.#testerOpen) {
+            this.#evaluateTester();
+          }
+        },
+      });
+
       const dupBtn = this.#makeButton({
         type: "ghost",
         size: "small",
@@ -1235,15 +1358,17 @@ export class RuleManagerUI {
           if (this.#rules.length >= MAX_RULES) {
             return;
           }
+          this.#commitAllDrafts();
+          const source = this.#rules[index] || activeRule;
           const dupId = createRuleId();
-          this.#rules.splice(index + 1, 0, {
-            ...rule,
+          const dup = {
+            ...source,
             id: dupId,
-            name: rule.name ? `${rule.name} (copy)` : "",
-          });
-          this.#expandedIds.add(dupId);
-          this.#updateRuleCount();
-          this.#onRulesMutated({ rerender: true, immediate: true });
+            name: source.name ? `${source.name} (copy)` : "",
+          };
+          this.#rules.splice(index + 1, 0, dup);
+          this.#openDraft(dup);
+          this.#saveRules({ rerender: true });
         },
       });
 
@@ -1267,7 +1392,10 @@ export class RuleManagerUI {
           replaceInput,
         ]),
         feedbackEl,
-        h(doc, "div", { className: "zgr-rule-footer" }, [stopControl, dupBtn]),
+        h(doc, "div", { className: "zgr-rule-footer" }, [
+          stopControl,
+          h(doc, "div", { className: "zgr-rule-footer-actions" }, [dupBtn, cancelBtn]),
+        ]),
       ]);
 
       card.append(body);
@@ -1280,7 +1408,7 @@ export class RuleManagerUI {
     }
 
     this.#ruleCardRefs.set(rule.id, {
-      rule,
+      rule: activeRule,
       card,
       badgeEl,
       patternInput,
@@ -1332,31 +1460,53 @@ export class RuleManagerUI {
     if (target < 0 || target >= this.#rules.length) {
       return;
     }
+    this.#commitAllDrafts();
     const [item] = this.#rules.splice(index, 1);
     this.#rules.splice(target, 0, item);
-    this.#onRulesMutated({ rerender: true, immediate: true });
+    this.#saveRules({ rerender: true });
     const refs = this.#ruleCardRefs.get(item.id);
-    const focusTarget = direction === "up" ? (target > 0 ? refs?.upBtn : refs?.downBtn) : (target < this.#rules.length - 1 ? refs?.downBtn : refs?.upBtn);
+    const focusTarget =
+      direction === "up"
+        ? target > 0
+          ? refs?.upBtn
+          : refs?.downBtn
+        : target < this.#rules.length - 1
+          ? refs?.downBtn
+          : refs?.upBtn;
     focusTarget?.focus?.();
   }
 
-  #onRulesMutated({ rerender, immediate }) {
+  #onDraftInput({ immediateTester = false } = {}) {
     this.#hideRemoteBanner();
-    this.#updateRuleCount();
-    if (rerender) {
-      this.#renderRules();
-    }
+    this.#setDirtyStatus(true);
     if (this.#testerOpen) {
-      if (immediate) {
+      if (immediateTester) {
         this.#evaluateTester();
       } else {
         this.#scheduleTester();
       }
     }
+  }
+
+  #saveRules({ rerender }) {
+    this.#hideRemoteBanner();
+    this.#setDirtyStatus(false);
+    this.#updateRuleCount();
+    if (rerender) {
+      this.#renderRules();
+    }
+    if (this.#testerOpen) {
+      this.#evaluateTester();
+    }
     if (this.#ioOpen && this.#ioTextareaEl) {
       this.#ioTextareaEl.value = exportRulesJson(this.#rules);
     }
-    this.#scheduleSave(immediate);
+    if (this.#statusEl) {
+      this.#statusEl.textContent = "Saving…";
+      this.#statusEl.classList.remove("is-error", "is-dirty");
+      this.#statusEl.classList.add("is-saving");
+    }
+    void this.#flushSave();
   }
 
   #scheduleTester() {
@@ -1371,26 +1521,6 @@ export class RuleManagerUI {
     }, 120);
   }
 
-  #scheduleSave(immediate) {
-    if (this.#saveTimer) {
-      this.#win.clearTimeout(this.#saveTimer);
-      this.#saveTimer = null;
-    }
-    if (this.#statusEl) {
-      this.#statusEl.textContent = "Saving…";
-      this.#statusEl.classList.remove("is-error");
-      this.#statusEl.classList.add("is-saving");
-    }
-    if (immediate) {
-      void this.#flushSave();
-      return;
-    }
-    this.#saveTimer = this.#win.setTimeout(() => {
-      this.#saveTimer = null;
-      void this.#flushSave();
-    }, 250);
-  }
-
   async #flushSave() {
     let failed = false;
     try {
@@ -1402,7 +1532,12 @@ export class RuleManagerUI {
       if (!this.#destroyed && this.#statusEl) {
         this.#statusEl.classList.remove("is-saving");
         this.#statusEl.classList.toggle("is-error", failed);
-        this.#statusEl.textContent = failed ? "Save failed" : "Saved";
+        if (failed) {
+          this.#statusEl.textContent = "Save failed";
+        } else {
+          this.#statusEl.classList.toggle("is-dirty", this.#dirty);
+          this.#statusEl.textContent = this.#dirty ? "Unsaved" : "Saved";
+        }
       }
     }
   }
@@ -1423,7 +1558,7 @@ export class RuleManagerUI {
 
   #evaluateTester() {
     const onlyHttp = this.#store.onlyHttp();
-    const res = applyRegexRules(this.#testUrl, this.#rules, { onlyHttp });
+    const res = applyRegexRules(this.#testUrl, this.#getPreviewRules(), { onlyHttp });
     this.#lastTesterResult = res;
 
     if (this.#testerOutputEl) {
