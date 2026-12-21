@@ -33,6 +33,7 @@ const ICONS = {
   trash: "chrome://browser/skin/zen-icons/trash.svg",
   close: "chrome://browser/skin/zen-icons/close.svg",
   sliders: "chrome://browser/skin/zen-icons/sliders.svg",
+  help: "chrome://browser/skin/zen-icons/help.svg",
 };
 
 const PROP_KEYS = new Set([
@@ -100,6 +101,7 @@ export class RuleManagerUI {
   #destroyed = false;
   #testerOpen = false;
   #ioOpen = false;
+  #guideOpen = false;
 
   #rootEl = null;
   #statusEl = null;
@@ -118,6 +120,8 @@ export class RuleManagerUI {
   #ioTextareaEl = null;
   #ioStatusEl = null;
   #ioCountEl = null;
+  #guideToggleBtn = null;
+  #guideDrawerEl = null;
   #prefInputs = {};
   #ruleCardRefs = new Map();
   #lastTesterResult = null;
@@ -550,7 +554,17 @@ export class RuleManagerUI {
       onClick: () => this.#toggleIoDrawer(),
     });
 
-    toolbarRight.append(metaGroup, this.#testerToggleBtn, this.#ioToggleBtn);
+    this.#guideToggleBtn = this.#makeButton({
+      className: "zgr-drawer-toggle",
+      type: "ghost",
+      label: "Guide",
+      iconSrc: ICONS.help,
+      ariaPressed: "false",
+      title: "How to write Glance regex rules and examples",
+      onClick: () => this.#toggleGuideDrawer(),
+    });
+
+    toolbarRight.append(metaGroup, this.#testerToggleBtn, this.#ioToggleBtn, this.#guideToggleBtn);
     toolbar.append(toolbarLeft, toolbarRight);
     root.append(toolbar);
 
@@ -561,6 +575,10 @@ export class RuleManagerUI {
     // Collapsible Import / Export Drawer
     this.#ioDrawerEl = this.#buildIoDrawer();
     root.append(this.#ioDrawerEl);
+
+    // Collapsible Quick Guide Drawer
+    this.#guideDrawerEl = this.#buildGuideDrawer();
+    root.append(this.#guideDrawerEl);
 
     // Rules list (primary focus)
     this.#rulesListEl = h(doc, "div", { className: "zgr-rules-list" });
@@ -888,6 +906,136 @@ export class RuleManagerUI {
     return drawer;
   }
 
+  #toggleGuideDrawer(forceOpen = null) {
+    this.#guideOpen = typeof forceOpen === "boolean" ? forceOpen : !this.#guideOpen;
+    if (this.#guideToggleBtn) {
+      this.#guideToggleBtn.classList.toggle("is-active", this.#guideOpen);
+      this.#guideToggleBtn.ariaPressed = this.#guideOpen ? "true" : "false";
+    }
+    if (this.#guideOpen) {
+      this.#guideDrawerEl.removeAttribute("hidden");
+    } else {
+      this.#guideDrawerEl.setAttribute("hidden", "hidden");
+    }
+  }
+
+  #buildGuideDrawer() {
+    const doc = this.#doc;
+    const drawer = h(doc, "section", {
+      className: "zgr-card zgr-drawer zgr-guide-drawer",
+      hidden: "hidden",
+    });
+
+    const guideExamples = [
+      {
+        title: "Clean Amazon product links",
+        before: "https://www.amazon.com/Some-Product/dp/B08N5WRWNW/ref=sr_1_1",
+        after: "https://www.amazon.com/dp/B08N5WRWNW",
+        pattern: "^https?://(?:www\\.)?amazon\\.com/(?:[^/]+/)?dp/([A-Z0-9]{10})(?:[/?#].*)?$",
+        replacement: "https://www.amazon.com/dp/$1",
+        flags: "i",
+      },
+      {
+        title: "GitHub file page → raw content",
+        before: "https://github.com/user/repo/blob/main/README.md",
+        after: "https://raw.githubusercontent.com/user/repo/main/README.md",
+        pattern: "^https?://github\\.com/([^/]+/[^/]+)/blob/(.+)$",
+        replacement: "https://raw.githubusercontent.com/$1/$2",
+        flags: "i",
+      },
+      {
+        title: "Google Docs → clean Preview view",
+        before: "https://docs.google.com/document/d/abc123/edit?usp=sharing",
+        after: "https://docs.google.com/document/d/abc123/preview",
+        pattern: "^(https://docs\\.google\\.com/(?:document|spreadsheets|presentation)/d/[^/]+)/(?:edit|view)(?:[?#].*)?$",
+        replacement: "$1/preview",
+        flags: "i",
+      },
+    ];
+
+    const cheatItems = [
+      ["^https?://", "Match http:// or https:// at the start of the URL."],
+      ["\\.", "Escape dots in domain names (example\\.com)."],
+      ["(.*)  →  $1", "Parentheses capture text; $1, $2 reuse it in Rewrite to."],
+      ["Flags: i / g", "i ignores upper/lower case; g replaces every match in the URL."],
+      ["Stop after match", "On: stop once matched. Off (Chain): pass rewritten URL to next rule."],
+    ];
+
+    drawer.append(
+      h(doc, "div", { className: "zgr-section-head" }, [
+        h(doc, "div", { className: "zgr-section-title-group" }, [
+          this.#makeIcon(ICONS.help),
+          h(doc, "span", { className: "zgr-section-title", textContent: "Quick Guide & Examples" }),
+        ]),
+        this.#makeButton({
+          type: "ghost",
+          size: "small",
+          label: "Close",
+          onClick: () => this.#toggleGuideDrawer(false),
+        }),
+      ]),
+      h(doc, "ol", { className: "zgr-guide-steps" }, [
+        h(doc, "li", {
+          textContent: "Click Add Rule (or pick a Preset) and enter a regex pattern in 1. Match URL.",
+        }),
+        h(doc, "li", {
+          textContent: "Enter the target URL in 2. Rewrite to (use $1, $2 for captured parts), then click Done to save.",
+        }),
+        h(doc, "li", {
+          textContent: "Open any matching link in Zen Glance (e.g. Alt+Click or Open Link in Glance) — rules run once on open, top to bottom.",
+        }),
+      ]),
+      h(doc, "div", { className: "zgr-guide-grid" },
+        cheatItems.map(([token, desc]) =>
+          h(doc, "div", { className: "zgr-guide-cheat" }, [
+            h(doc, "code", { className: "zgr-mono zgr-guide-token", textContent: token }),
+            h(doc, "span", { className: "zgr-guide-desc", textContent: desc }),
+          ])
+        )
+      ),
+      h(doc, "div", { className: "zgr-guide-examples" },
+        guideExamples.map(ex =>
+          h(doc, "div", { className: "zgr-guide-example" }, [
+            h(doc, "div", { className: "zgr-section-head" }, [
+              h(doc, "strong", { className: "zgr-guide-ex-title", textContent: ex.title }),
+              this.#makeButton({
+                type: "default",
+                size: "small",
+                label: "Add Rule",
+                iconSrc: ICONS.plus,
+                onClick: () => {
+                  if (this.#rules.length >= MAX_RULES) {
+                    return;
+                  }
+                  this.#commitAllDrafts();
+                  this.#rules.push({
+                    id: createRuleId(),
+                    name: ex.title,
+                    pattern: ex.pattern,
+                    replacement: ex.replacement,
+                    flags: ex.flags,
+                    enabled: true,
+                    stopOnMatch: true,
+                  });
+                  this.#saveRules({ rerender: true });
+                },
+              }),
+            ]),
+            h(doc, "div", { className: "zgr-guide-ex-urls zgr-mono" }, [
+              h(doc, "span", { textContent: `${ex.before}  →  ${ex.after}` }),
+            ]),
+            h(doc, "div", { className: "zgr-guide-ex-code zgr-mono" }, [
+              h(doc, "span", { textContent: `Regex: ${ex.pattern}` }),
+              h(doc, "span", { textContent: `Rewrite: ${ex.replacement}` }),
+            ]),
+          ])
+        )
+      )
+    );
+
+    return drawer;
+  }
+
   #toggleIoDrawer() {
     this.#ioOpen = !this.#ioOpen;
     if (this.#ioToggleBtn) {
@@ -1051,6 +1199,12 @@ export class RuleManagerUI {
             label: "Add Blank Rule",
             iconSrc: ICONS.plus,
             onClick: () => this.#addBlankRule(),
+          }),
+          this.#makeButton({
+            type: "default",
+            label: "How it works",
+            iconSrc: ICONS.help,
+            onClick: () => this.#toggleGuideDrawer(true),
           }),
           this.#makeButton({
             type: "default",

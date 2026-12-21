@@ -291,10 +291,16 @@ test("all built-in presets compile, match expected URLs, and avoid self-loops", 
   assert.equal(redditTwice.changed, false);
   assert.equal(redditTwice.url, redditOnce.url);
 
-  const x = createRuleFromPreset("x-xcancel");
+  const wiki = createRuleFromPreset("wikipedia-mobile");
+  const wikiOnce = applyRegexRules("https://en.wikipedia.org/wiki/Zen_Browser", [wiki]);
+  assert.equal(wikiOnce.url, "https://en.m.wikipedia.org/wiki/Zen_Browser");
+  const wikiTwice = applyRegexRules(wikiOnce.url, [wiki]);
+  assert.equal(wikiTwice.changed, false);
+
+  const ghRaw = createRuleFromPreset("github-raw");
   assert.equal(
-    applyRegexRules("https://x.com/zenbrowser/status/123", [x]).url,
-    "https://xcancel.com/zenbrowser/status/123"
+    applyRegexRules("https://github.com/adam-adrian/zen-tab-archive/blob/main/README.md", [ghRaw]).url,
+    "https://raw.githubusercontent.com/adam-adrian/zen-tab-archive/main/README.md"
   );
 });
 
