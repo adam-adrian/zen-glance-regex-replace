@@ -1,0 +1,10 @@
+{
+  "name": "zen-glance-regex-replace",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Rewrite link URLs with regex rules right when opening Zen Glance.",
+  "scripts": {
+    "test": "node --test tools/regex.test.mjs"
+  }
+}

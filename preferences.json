@@ -1,0 +1,28 @@
+[
+  {
+    "type": "separator",
+    "label": "General"
+  },
+  {
+    "property": "zen.glance-regex.enabled",
+    "label": "Enable URL regex rewriting when opening Zen Glance",
+    "type": "checkbox",
+    "defaultValue": true
+  },
+  {
+    "property": "zen.glance-regex.only-http",
+    "label": "Restrict rules to http:// and https:// URLs",
+    "type": "checkbox",
+    "defaultValue": true
+  },
+  {
+    "property": "zen.glance-regex.show-toast",
+    "label": "Show a toast notification when a Glance URL is rewritten",
+    "type": "checkbox",
+    "defaultValue": false
+  },
+  {
+    "type": "separator",
+    "label": "Regex Rules"
+  }
+]
