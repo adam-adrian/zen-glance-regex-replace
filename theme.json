@@ -16,7 +16,7 @@
   "preferences": "preferences.json",
   "supportsUnload": true,
   "createdAt": "2026-12-21",
-  "updatedAt": "2026-12-21T13:50:00Z",
+  "updatedAt": "2026-12-21T17:40:30Z",
   "scripts": {
     "src/JS/zen-glance-regex.uc.mjs": {
       "include": [

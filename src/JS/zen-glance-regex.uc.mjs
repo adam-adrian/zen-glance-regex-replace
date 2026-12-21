@@ -22,6 +22,8 @@ const RES = GlanceRegexStore.resourceURL;
 const XUL_NS = "http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul";
 const HTML_NS = "http://www.w3.org/1999/xhtml";
 const ACTION_ID = "cmd_zenGlanceRegexManager";
+const QUICK_ACTION_KEY = "zen-glance-regex";
+const ACTION_ICON = "chrome://browser/skin/zen-icons/edit-theme.svg";
 
 const windowCleanups = [];
 const activeRedirects = new Set();
@@ -390,6 +392,19 @@ async function openManagerDialog() {
   }
 }
 
+function hasOtherActiveActionWindow() {
+  for (const win of Services.wm.getEnumerator("navigator:browser")) {
+    if (
+      win !== window &&
+      !win.closed &&
+      win.document?.getElementById?.(ACTION_ID)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function registerGlobalAction() {
   try {
     const { globalActions } = ChromeUtils.importESModule(
@@ -398,19 +413,104 @@ function registerGlobalAction() {
     if (!Array.isArray(globalActions)) {
       return;
     }
-    if (!globalActions.some(a => a.commandId === ACTION_ID)) {
-      globalActions.push({
-        command: ACTION_ID,
-        commandId: ACTION_ID,
-        label: "Glance Regex Rules",
-        icon: "chrome://browser/skin/zen-icons/edit.svg",
-        extraPayload: {},
-        isAvailable: win => !!win?.document?.getElementById?.(ACTION_ID),
-      });
+    const existingIdx = globalActions.findIndex(
+      a => a.commandId === ACTION_ID
+    );
+    const definition = {
+      command: ACTION_ID,
+      commandId: ACTION_ID,
+      label: "Glance Regex Rules",
+      icon: ACTION_ICON,
+      extraPayload: {},
+      isAvailable: win => !!win?.document?.getElementById?.(ACTION_ID),
+    };
+    if (existingIdx >= 0) {
+      globalActions[existingIdx] = definition;
+    } else {
+      globalActions.push(definition);
     }
   } catch (e) {
-    console.warn("Zen Glance Regex Replace: could not register command palette action", e);
+    console.warn(
+      "Zen Glance Regex Replace: could not register command palette action",
+      e
+    );
   }
+}
+
+async function registerQuickAction() {
+  try {
+    const { ActionsProviderQuickActions } = ChromeUtils.importESModule(
+      "moz-src:///browser/components/urlbar/ActionsProviderQuickActions.sys.mjs"
+    );
+    const { QuickActionsLoaderDefault } = ChromeUtils.importESModule(
+      "moz-src:///browser/components/urlbar/QuickActionsLoaderDefault.sys.mjs"
+    );
+    if (QuickActionsLoaderDefault?.ensureLoaded) {
+      await QuickActionsLoaderDefault.ensureLoaded();
+    }
+    if (tornDown || window.closed || !document.getElementById(ACTION_ID)) {
+      return;
+    }
+    if (ActionsProviderQuickActions.getAction(QUICK_ACTION_KEY)) {
+      ActionsProviderQuickActions.removeAction(QUICK_ACTION_KEY);
+    }
+    ActionsProviderQuickActions.addAction(QUICK_ACTION_KEY, {
+      commands: ["glance", "glance regex", "regex"],
+      icon: ACTION_ICON,
+      labelText: "Glance Regex Rules",
+      isUnsupported: () => {
+        for (const win of Services.wm.getEnumerator("navigator:browser")) {
+          if (!win.closed && win.document?.getElementById?.(ACTION_ID)) {
+            return false;
+          }
+        }
+        return true;
+      },
+      onPick(_queryContext, controller) {
+        const win =
+          controller?.browserWindow ||
+          Services.wm.getMostRecentWindow("navigator:browser");
+        const cmd = win?.document?.getElementById?.(ACTION_ID);
+        if (cmd) {
+          cmd.doCommand();
+        } else {
+          win?.gZenGlanceRegex?.openManager?.();
+        }
+        return null;
+      },
+    });
+  } catch (e) {
+    console.warn(
+      "Zen Glance Regex Replace: could not register Quick Action",
+      e
+    );
+  }
+}
+
+function unregisterActionsIfLastWindow() {
+  if (hasOtherActiveActionWindow()) {
+    return;
+  }
+  try {
+    const { globalActions } = ChromeUtils.importESModule(
+      "resource:///modules/ZenUBGlobalActions.sys.mjs"
+    );
+    if (Array.isArray(globalActions)) {
+      for (let i = globalActions.length - 1; i >= 0; i--) {
+        if (globalActions[i]?.commandId === ACTION_ID) {
+          globalActions.splice(i, 1);
+        }
+      }
+    }
+  } catch {}
+  try {
+    const { ActionsProviderQuickActions } = ChromeUtils.importESModule(
+      "moz-src:///browser/components/urlbar/ActionsProviderQuickActions.sys.mjs"
+    );
+    if (ActionsProviderQuickActions?.getAction?.(QUICK_ACTION_KEY)) {
+      ActionsProviderQuickActions.removeAction(QUICK_ACTION_KEY);
+    }
+  } catch {}
 }
 
 function setupCommandsAndMenus() {
@@ -426,6 +526,8 @@ function setupCommandsAndMenus() {
   }
 
   registerGlobalAction();
+  registerQuickAction().catch(console.error);
+  onCleanup(unregisterActionsIfLastWindow);
 
   const toolsPopup = document.getElementById("menu_ToolsPopup");
   document.getElementById("zen-glance-regex-tools-item")?.remove();
