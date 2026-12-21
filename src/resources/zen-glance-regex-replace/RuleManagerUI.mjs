@@ -3,6 +3,7 @@
  */
 
 import {
+  MAX_RULES,
   RULE_PRESETS,
   applyRegexRules,
   compileRule,
@@ -55,16 +56,17 @@ export class RuleManagerUI {
   #getActiveTabUrl;
   #onClose;
 
+  #instanceId = createRuleId();
   #rules = [];
   #testUrl = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
   #saveTimer = null;
-  #isSelfWriting = false;
+  #testerTimer = null;
   #destroyed = false;
   #ioOpen = false;
-  #ioStatus = null;
 
   #rootEl = null;
   #statusEl = null;
+  #remoteBannerEl = null;
   #rulesListEl = null;
   #testerInputEl = null;
   #testerOutputEl = null;
@@ -125,18 +127,31 @@ export class RuleManagerUI {
         if (this.#destroyed || topic !== this.#store.changedTopic) {
           return;
         }
-        if (data === "prefs") {
+        let payload = { reason: data, sourceId: null };
+        if (typeof data === "string" && data.startsWith("{")) {
+          try {
+            payload = JSON.parse(data);
+          } catch {}
+        }
+
+        if (payload.reason === "prefs") {
           this.#syncPrefInputs();
           this.#evaluateTester();
           return;
         }
-        if (data === "rules") {
-          if (this.#isSelfWriting) {
+        if (payload.reason === "rules") {
+          if (payload.sourceId === this.#instanceId) {
             return;
           }
-          this.#rules = normalizeRules(this.#store.rules);
-          this.#renderRules();
-          this.#evaluateTester();
+          const hasFocusInside =
+            this.#rootEl &&
+            this.#doc.activeElement &&
+            this.#rootEl.contains(this.#doc.activeElement);
+          if (this.#saveTimer || hasFocusInside) {
+            this.#showRemoteBanner();
+            return;
+          }
+          this.#applyRemoteReload();
         }
       },
     };
@@ -148,6 +163,10 @@ export class RuleManagerUI {
       return;
     }
     this.#destroyed = true;
+    if (this.#testerTimer) {
+      this.#win.clearTimeout(this.#testerTimer);
+      this.#testerTimer = null;
+    }
     if (this.#saveTimer) {
       this.#win.clearTimeout(this.#saveTimer);
       this.#saveTimer = null;
@@ -164,14 +183,42 @@ export class RuleManagerUI {
     this.#rootEl = null;
   }
 
+  flushPendingSave() {
+    if (this.#destroyed || !this.#saveTimer) {
+      return;
+    }
+    this.#win.clearTimeout(this.#saveTimer);
+    this.#saveTimer = null;
+    void this.#flushSave();
+  }
+
   reloadFromStore() {
     if (this.#destroyed) {
       return;
     }
-    this.#rules = normalizeRules(this.#store.rules);
     this.#syncPrefInputs();
+    if (this.#saveTimer) {
+      return;
+    }
+    this.#applyRemoteReload();
+  }
+
+  #applyRemoteReload() {
+    this.#hideRemoteBanner();
+    this.#rules = normalizeRules(this.#store.rules);
     this.#renderRules();
     this.#evaluateTester();
+    if (this.#ioOpen && this.#ioTextareaEl) {
+      this.#ioTextareaEl.value = exportRulesJson(this.#rules);
+    }
+  }
+
+  #showRemoteBanner() {
+    this.#remoteBannerEl?.removeAttribute("hidden");
+  }
+
+  #hideRemoteBanner() {
+    this.#remoteBannerEl?.setAttribute("hidden", "hidden");
   }
 
   #safeGetActiveTabUrl() {
@@ -206,16 +253,11 @@ export class RuleManagerUI {
             textContent: "Saved",
           })),
           this.#onClose
-            ? h(
-                doc,
-                "button",
-                {
-                  type: "button",
-                  className: "zgr-btn zgr-btn-secondary",
-                  textContent: "Close",
-                },
-                []
-              )
+            ? h(doc, "button", {
+                type: "button",
+                className: "zgr-btn zgr-btn-secondary",
+                textContent: "Close",
+              })
             : null,
         ]),
       ]);
@@ -242,6 +284,32 @@ export class RuleManagerUI {
       );
       root.append(prefsBar);
     }
+
+    // Remote-change conflict banner (shown if another window saves while editing here)
+    const reloadBannerBtn = h(doc, "button", {
+      type: "button",
+      className: "zgr-btn zgr-btn-secondary zgr-btn-xs",
+      textContent: "Reload Rules",
+    });
+    reloadBannerBtn.addEventListener("click", () => {
+      if (this.#saveTimer) {
+        this.#win.clearTimeout(this.#saveTimer);
+        this.#saveTimer = null;
+      }
+      this.#applyRemoteReload();
+    });
+    this.#remoteBannerEl = h(
+      doc,
+      "div",
+      { className: "zgr-remote-banner", hidden: "hidden" },
+      [
+        h(doc, "span", {
+          textContent: "Rules were updated elsewhere. Reload to discard local unsaved changes.",
+        }),
+        reloadBannerBtn,
+      ]
+    );
+    root.append(this.#remoteBannerEl);
 
     // Live URL Tester
     const tester = h(doc, "section", { className: "zgr-card zgr-tester" });
@@ -276,7 +344,7 @@ export class RuleManagerUI {
     });
     this.#testerInputEl.addEventListener("input", () => {
       this.#testUrl = this.#testerInputEl.value;
-      this.#evaluateTester();
+      this.#scheduleTester();
     });
 
     const testerOutRow = h(doc, "div", { className: "zgr-tester-output-row" });
@@ -419,9 +487,11 @@ export class RuleManagerUI {
     const downloadBtn = h(doc, "button", {
       type: "button",
       className: "zgr-btn zgr-btn-secondary zgr-btn-xs",
-      textContent: "Download .json",
+      textContent: "Save .json…",
     });
-    downloadBtn.addEventListener("click", () => this.#downloadJson());
+    downloadBtn.addEventListener("click", () => {
+      void this.#saveJsonFile();
+    });
 
     const fileInput = h(doc, "input", {
       type: "file",
@@ -500,7 +570,6 @@ export class RuleManagerUI {
     if (!this.#ioStatusEl) {
       return;
     }
-    this.#ioStatus = message;
     this.#ioStatusEl.textContent = message;
     this.#ioStatusEl.classList.toggle("is-error", !!isError);
   }
@@ -513,21 +582,48 @@ export class RuleManagerUI {
     }
     if (replaceAll) {
       this.#rules = res.rules;
-    } else {
-      this.#rules = normalizeRules([...this.#rules, ...res.rules]);
+      this.#onRulesMutated({ rerender: true, immediate: true });
+      this.#setIoStatus(`Replaced with ${res.rules.length} rule(s).`, false);
+      return;
     }
+
+    const prevCount = this.#rules.length;
+    const merged = normalizeRules([...this.#rules, ...res.rules]);
+    const addedCount = Math.max(0, merged.length - prevCount);
+    const droppedCount = res.rules.length - addedCount;
+    this.#rules = merged;
     this.#onRulesMutated({ rerender: true, immediate: true });
-    this.#setIoStatus(
-      `${replaceAll ? "Replaced with" : "Appended"} ${res.rules.length} rule(s).`,
-      false
-    );
+    if (droppedCount > 0) {
+      this.#setIoStatus(
+        `Appended ${addedCount} rule(s) (${droppedCount} skipped: limit is ${MAX_RULES}).`,
+        false
+      );
+    } else {
+      this.#setIoStatus(`Appended ${addedCount} rule(s).`, false);
+    }
   }
 
-  #downloadJson() {
+  async #saveJsonFile() {
+    const json = exportRulesJson(this.#rules);
+    try {
+      const fp = Cc["@mozilla.org/filepicker;1"].createInstance(Ci.nsIFilePicker);
+      fp.init(this.#win.browsingContext, "Export Glance Regex Rules", Ci.nsIFilePicker.modeSave);
+      fp.appendFilter("JSON Files", "*.json");
+      fp.defaultString = "zen-glance-regex-rules.json";
+      fp.defaultExtension = "json";
+      const res = await new Promise(resolve => fp.open(resolve));
+      if (res === Ci.nsIFilePicker.returnOK || res === Ci.nsIFilePicker.returnReplace) {
+        await IOUtils.writeUTF8(fp.file.path, json);
+        this.#setIoStatus(`Saved rules to ${fp.file.leafName}.`, false);
+      }
+      return;
+    } catch (e) {
+      console.warn("Zen Glance Regex Replace: filepicker fallback", e);
+    }
+
+    // Fallback if nsIFilePicker is unavailable
     const doc = this.#doc;
-    const blob = new this.#win.Blob([exportRulesJson(this.#rules)], {
-      type: "application/json",
-    });
+    const blob = new this.#win.Blob([json], { type: "application/json" });
     const url = this.#win.URL.createObjectURL(blob);
     const link = h(doc, "a", {
       href: url,
@@ -806,14 +902,31 @@ export class RuleManagerUI {
   }
 
   #onRulesMutated({ rerender, immediate }) {
+    this.#hideRemoteBanner();
     if (rerender) {
       this.#renderRules();
     }
-    this.#evaluateTester();
+    if (immediate) {
+      this.#evaluateTester();
+    } else {
+      this.#scheduleTester();
+    }
     if (this.#ioOpen && this.#ioTextareaEl) {
       this.#ioTextareaEl.value = exportRulesJson(this.#rules);
     }
     this.#scheduleSave(immediate);
+  }
+
+  #scheduleTester() {
+    if (this.#testerTimer) {
+      this.#win.clearTimeout(this.#testerTimer);
+    }
+    this.#testerTimer = this.#win.setTimeout(() => {
+      this.#testerTimer = null;
+      if (!this.#destroyed) {
+        this.#evaluateTester();
+      }
+    }, 120);
   }
 
   #scheduleSave(immediate) {
@@ -823,6 +936,7 @@ export class RuleManagerUI {
     }
     if (this.#statusEl) {
       this.#statusEl.textContent = "Saving…";
+      this.#statusEl.classList.remove("is-error");
       this.#statusEl.classList.add("is-saving");
     }
     if (immediate) {
@@ -836,16 +950,17 @@ export class RuleManagerUI {
   }
 
   async #flushSave() {
-    this.#isSelfWriting = true;
+    let failed = false;
     try {
-      await this.#store.setRules(this.#rules);
+      await this.#store.setRules(this.#rules, this.#instanceId);
     } catch (e) {
+      failed = true;
       console.error("Zen Glance Regex Replace: save failed", e);
     } finally {
-      this.#isSelfWriting = false;
       if (!this.#destroyed && this.#statusEl) {
-        this.#statusEl.textContent = "Saved";
         this.#statusEl.classList.remove("is-saving");
+        this.#statusEl.classList.toggle("is-error", failed);
+        this.#statusEl.textContent = failed ? "Save failed" : "Saved";
       }
     }
   }

@@ -9,6 +9,8 @@ const BASE_RES = import.meta.url.startsWith("chrome://sine/")
   ? new URL("../resources/zen-glance-regex-replace/", import.meta.url).href
   : "chrome://userchrome/content/zen-glance-regex-replace/";
 
+const EXPECTED_API_VERSION = 1;
+
 const { GlanceRegexStore } = ChromeUtils.importESModule(
   `${BASE_RES}GlanceRegexStore.sys.mjs`
 );
@@ -19,9 +21,10 @@ const { RuleManagerUI } = ChromeUtils.importESModule(
 const RES = GlanceRegexStore.resourceURL;
 const XUL_NS = "http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul";
 const HTML_NS = "http://www.w3.org/1999/xhtml";
+const ACTION_ID = "cmd_zenGlanceRegexManager";
 
 const windowCleanups = [];
-const activeProgressListeners = new Set();
+const activeRedirects = new Set();
 let tornDown = false;
 let dialogEl = null;
 let dialogUi = null;
@@ -38,12 +41,12 @@ function teardown() {
   }
   tornDown = true;
 
-  for (const cleanup of [...activeProgressListeners]) {
+  for (const cleanup of [...activeRedirects]) {
     try {
       cleanup();
     } catch {}
   }
-  activeProgressListeners.clear();
+  activeRedirects.clear();
 
   try {
     dialogUi?.destroy?.();
@@ -63,6 +66,9 @@ function teardown() {
       console.error("Zen Glance Regex Replace: cleanup failed", e);
     }
   }
+  try {
+    document.l10n?.removeResourceIds?.(["zen-glance-regex.ftl"]);
+  } catch {}
   if (window.gZenGlanceRegex?.teardown === teardown) {
     delete window.gZenGlanceRegex;
   }
@@ -107,7 +113,7 @@ function isAllowedByPrincipal(triggeringPrincipal, url) {
 }
 
 function showRewriteToast(res) {
-  if (!GlanceRegexStore.shouldShowToast()) {
+  if (tornDown || !GlanceRegexStore.shouldShowToast()) {
     return;
   }
   try {
@@ -116,23 +122,27 @@ function showRewriteToast(res) {
       return;
     }
     const lastMatch = res.matches?.[res.matches.length - 1];
-    if (lastMatch?.name) {
-      manager.showToast("zen-glance-regex-toast-rewritten", {
-        l10nArgs: { rule: lastMatch.name },
-        timeout: 2500,
-      });
-    } else {
-      manager.showToast("zen-glance-regex-toast-rewritten-generic", {
-        timeout: 2500,
-      });
-    }
+    const shown = lastMatch?.name
+      ? manager.showToast("zen-glance-regex-toast-rewritten", {
+          l10nArgs: { rule: lastMatch.name },
+          timeout: 2500,
+        })
+      : manager.showToast("zen-glance-regex-toast-rewritten-generic", {
+          timeout: 2500,
+        });
+    shown?.catch?.(e => console.error("Zen Glance Regex Replace: toast failed", e));
   } catch (e) {
     console.error("Zen Glance Regex Replace: toast failed", e);
   }
 }
 
-function attachOneShotTabRedirect(browser, tab, originalSpec, targetSpec, principal, rewriteRes) {
-  if (!browser?.webProgress) {
+/**
+ * Intercept the initial document HTTP request of an external Glance tab before
+ * any packet leaves to the original host, using nsIHttpChannel.redirectTo().
+ */
+function attachOneShotChannelRedirect(browser, tab, targetSpec, rewriteRes) {
+  const targetBcId = browser?.browsingContext?.id;
+  if (!targetBcId) {
     return;
   }
   let finished = false;
@@ -143,79 +153,70 @@ function attachOneShotTabRedirect(browser, tab, originalSpec, targetSpec, princi
       return;
     }
     finished = true;
-    activeProgressListeners.delete(cleanup);
+    activeRedirects.delete(cleanup);
     if (timerId) {
       window.clearTimeout(timerId);
       timerId = null;
     }
     try {
-      browser.webProgress?.removeProgressListener(listener);
+      Services.obs.removeObserver(observer, "http-on-modify-request");
     } catch {}
     tab?.removeEventListener("TabClose", cleanup);
     window.removeEventListener("GlanceClose", cleanup);
   };
 
-  const triggerRedirect = () => {
-    cleanup();
-    if (tornDown || tab.closing || !browser.browsingContext) {
-      return;
-    }
-    try {
-      browser.stop();
-      browser.loadURI(Services.io.newURI(targetSpec), {
-        triggeringPrincipal: principal,
-      });
-      showRewriteToast(rewriteRes);
-    } catch (e) {
-      console.error("Zen Glance Regex Replace: external Glance redirect failed", e);
-    }
-  };
-
-  const listener = {
-    QueryInterface: ChromeUtils.generateQI([
-      "nsIWebProgressListener",
-      "nsISupportsWeakReference",
-    ]),
-    onStateChange(_wp, request, stateFlags) {
-      if (finished) {
+  const observer = {
+    observe(subject, topic) {
+      if (finished || topic !== "http-on-modify-request") {
         return;
       }
-      const isStart =
-        (stateFlags & Ci.nsIWebProgressListener.STATE_START) &&
-        (stateFlags & Ci.nsIWebProgressListener.STATE_IS_REQUEST);
-      if (!isStart) {
-        return;
-      }
-      let reqSpec = "";
+      let channel;
       try {
-        reqSpec = request?.QueryInterface?.(Ci.nsIChannel)?.URI?.spec || "";
-      } catch {}
-      if (!reqSpec || reqSpec === originalSpec) {
-        triggerRedirect();
-      }
-    },
-    onLocationChange(_wp, _request, location) {
-      if (finished) {
+        channel = subject.QueryInterface(Ci.nsIHttpChannel);
+      } catch {
         return;
       }
-      if (!location || location.spec === originalSpec) {
-        triggerRedirect();
+      const loadInfo = channel.loadInfo;
+      if (
+        !loadInfo ||
+        loadInfo.browsingContextID !== targetBcId ||
+        loadInfo.externalContentPolicyType !== Ci.nsIContentPolicy.TYPE_DOCUMENT
+      ) {
+        return;
+      }
+      cleanup();
+      if (tornDown || tab.closing) {
+        return;
+      }
+      try {
+        channel.redirectTo(Services.io.newURI(targetSpec));
+        showRewriteToast(rewriteRes);
+      } catch (e) {
+        console.error("Zen Glance Regex Replace: channel redirect failed", e);
       }
     },
   };
 
-  activeProgressListeners.add(cleanup);
+  activeRedirects.add(cleanup);
   tab.addEventListener("TabClose", cleanup, { once: true });
   window.addEventListener("GlanceClose", cleanup, { once: true });
   timerId = window.setTimeout(cleanup, 3000);
 
   try {
-    browser.webProgress.addProgressListener(
-      listener,
-      Ci.nsIWebProgress.NOTIFY_STATE_REQUEST | Ci.nsIWebProgress.NOTIFY_LOCATION
-    );
+    Services.obs.addObserver(observer, "http-on-modify-request");
   } catch {
     cleanup();
+  }
+}
+
+function restoreWrapper(obj, prop, wrapper, hadOwn, orig) {
+  if (!obj || obj[prop] !== wrapper) {
+    return;
+  }
+  if (hadOwn) {
+    obj[prop] = orig;
+  } else {
+    delete obj[prop];
   }
 }
 
@@ -225,84 +226,121 @@ function hookGlanceManager() {
     return false;
   }
 
+  const hadOwnOpen = Object.hasOwn(gm, "openGlance");
   const origOpenGlance = gm.openGlance;
+  const hadOwnDetached = Object.hasOwn(gm, "openDetachedGlance");
   const origOpenDetachedGlance = gm.openDetachedGlance;
+  const hadOwnOnTabOpen = Object.hasOwn(gm, "onTabOpen");
   const origOnTabOpen = gm.onTabOpen;
 
+  let wrappedOpenGlance = null;
+  let wrappedOpenDetachedGlance = null;
+  let wrappedOnTabOpen = null;
+
   if (typeof origOpenGlance === "function") {
-    gm.openGlance = function (data, existingTab = null, ownerTab = null) {
+    wrappedOpenGlance = function (data, existingTab = null, ownerTab = null) {
       let nextData = data;
+      let rewrittenRes = null;
       if (!tornDown && !existingTab && typeof data?.url === "string" && data.url.length > 0) {
-        const res = GlanceRegexStore.rewriteUrl(data.url);
-        if (res.changed && isAllowedByPrincipal(data.triggeringPrincipal, res.url)) {
-          nextData = { ...data, url: res.url };
-          showRewriteToast(res);
+        try {
+          const res = GlanceRegexStore.rewriteUrl(data.url);
+          if (res.changed && isAllowedByPrincipal(data.triggeringPrincipal, res.url)) {
+            nextData = { ...data, url: res.url };
+            rewrittenRes = res;
+          }
+        } catch (e) {
+          console.error("Zen Glance Regex Replace: rewrite in openGlance failed", e);
         }
       }
-      return origOpenGlance.call(this, nextData, existingTab, ownerTab);
+      const promise = origOpenGlance.call(this, nextData, existingTab, ownerTab);
+      if (rewrittenRes) {
+        promise?.then?.(openedTab => {
+          if (openedTab) {
+            showRewriteToast(rewrittenRes);
+          }
+        })?.catch?.(() => {});
+      }
+      return promise;
     };
+    gm.openGlance = wrappedOpenGlance;
   }
 
   if (typeof origOpenDetachedGlance === "function") {
-    gm.openDetachedGlance = function (data) {
+    wrappedOpenDetachedGlance = function (data) {
       let nextData = data;
+      let rewrittenRes = null;
       if (!tornDown && typeof data?.url === "string" && data.url.length > 0) {
-        const res = GlanceRegexStore.rewriteUrl(data.url);
-        if (res.changed && isAllowedByPrincipal(data.triggeringPrincipal, res.url)) {
-          nextData = { ...data, url: res.url };
-          showRewriteToast(res);
+        try {
+          const res = GlanceRegexStore.rewriteUrl(data.url);
+          if (res.changed && isAllowedByPrincipal(data.triggeringPrincipal, res.url)) {
+            nextData = { ...data, url: res.url };
+            rewrittenRes = res;
+          }
+        } catch (e) {
+          console.error("Zen Glance Regex Replace: rewrite in openDetachedGlance failed", e);
         }
       }
-      return origOpenDetachedGlance.call(this, nextData);
+      const promise = origOpenDetachedGlance.call(this, nextData);
+      if (rewrittenRes) {
+        promise?.then?.(opened => {
+          if (opened) {
+            showRewriteToast(rewrittenRes);
+          }
+        })?.catch?.(() => {});
+      }
+      return promise;
     };
+    gm.openDetachedGlance = wrappedOpenDetachedGlance;
   }
 
   if (typeof origOnTabOpen === "function") {
-    gm.onTabOpen = function (browser, uri) {
+    wrappedOnTabOpen = function (browser, uri) {
       const tab = window.gBrowser?.getTabForBrowser?.(browser);
       let pendingRedirect = null;
-      if (!tornDown && tab && uri?.spec && this.shouldOpenTabInGlance?.(tab, uri)) {
-        const res = GlanceRegexStore.rewriteUrl(uri.spec);
-        if (res.changed) {
-          const principal =
-            tab.owner?.linkedBrowser?.contentPrincipal ||
-            Services.scriptSecurityManager.createNullPrincipal({});
-          if (isAllowedByPrincipal(principal, res.url)) {
-            pendingRedirect = {
-              originalSpec: uri.spec,
-              targetSpec: res.url,
-              principal,
-              res,
-            };
+      if (!tornDown && tab && uri?.spec) {
+        try {
+          if (this.shouldOpenTabInGlance?.(tab, uri)) {
+            const res = GlanceRegexStore.rewriteUrl(uri.spec);
+            if (res.changed) {
+              const principal =
+                tab.owner?.linkedBrowser?.contentPrincipal ||
+                Services.scriptSecurityManager.createNullPrincipal(
+                  browser?.browsingContext?.originAttributes || {}
+                );
+              if (isAllowedByPrincipal(principal, res.url)) {
+                pendingRedirect = { targetSpec: res.url, res };
+              }
+            }
           }
+        } catch (e) {
+          console.error("Zen Glance Regex Replace: rewrite in onTabOpen failed", e);
         }
       }
 
       const result = origOnTabOpen.call(this, browser, uri);
       if (pendingRedirect && tab?.hasAttribute("zen-glance-tab")) {
-        attachOneShotTabRedirect(
+        attachOneShotChannelRedirect(
           browser,
           tab,
-          pendingRedirect.originalSpec,
           pendingRedirect.targetSpec,
-          pendingRedirect.principal,
           pendingRedirect.res
         );
       }
       return result;
     };
+    gm.onTabOpen = wrappedOnTabOpen;
   }
 
   onCleanup(() => {
-    if (typeof origOpenGlance === "function") {
-      gm.openGlance = origOpenGlance;
-    }
-    if (typeof origOpenDetachedGlance === "function") {
-      gm.openDetachedGlance = origOpenDetachedGlance;
-    }
-    if (typeof origOnTabOpen === "function") {
-      gm.onTabOpen = origOnTabOpen;
-    }
+    restoreWrapper(gm, "openGlance", wrappedOpenGlance, hadOwnOpen, origOpenGlance);
+    restoreWrapper(
+      gm,
+      "openDetachedGlance",
+      wrappedOpenDetachedGlance,
+      hadOwnDetached,
+      origOpenDetachedGlance
+    );
+    restoreWrapper(gm, "onTabOpen", wrappedOnTabOpen, hadOwnOnTabOpen, origOnTabOpen);
   });
   return true;
 }
@@ -318,11 +356,20 @@ async function openManagerDialog() {
     const mountHost = document.createElementNS(HTML_NS, "div");
     dialogEl.append(mountHost);
 
-    // Close when clicking the dialog backdrop outside its content box.
+    // Close only when both mousedown and click target the dialog backdrop itself
+    // so text selection dragging out of inputs does not dismiss the dialog.
+    let mouseDownOnBackdrop = false;
+    dialogEl.addEventListener("mousedown", event => {
+      mouseDownOnBackdrop = event.target === dialogEl;
+    });
     dialogEl.addEventListener("click", event => {
-      if (event.target === dialogEl) {
+      if (mouseDownOnBackdrop && event.target === dialogEl) {
         dialogEl.close();
       }
+      mouseDownOnBackdrop = false;
+    });
+    dialogEl.addEventListener("close", () => {
+      dialogUi?.flushPendingSave?.();
     });
 
     document.documentElement.append(dialogEl);
@@ -346,11 +393,34 @@ async function openManagerDialog() {
   }
 }
 
+function registerGlobalAction() {
+  try {
+    const { globalActions } = ChromeUtils.importESModule(
+      "resource:///modules/ZenUBGlobalActions.sys.mjs"
+    );
+    if (!Array.isArray(globalActions)) {
+      return;
+    }
+    if (!globalActions.some(a => a.commandId === ACTION_ID)) {
+      globalActions.push({
+        command: ACTION_ID,
+        commandId: ACTION_ID,
+        label: "Glance Regex Rules",
+        icon: "chrome://browser/skin/zen-icons/edit.svg",
+        extraPayload: {},
+        isAvailable: win => !!win?.document?.getElementById?.(ACTION_ID),
+      });
+    }
+  } catch (e) {
+    console.warn("Zen Glance Regex Replace: could not register command palette action", e);
+  }
+}
+
 function setupCommandsAndMenus() {
   const commandSet = document.getElementById("mainCommandSet");
-  document.getElementById("cmd_zenGlanceRegexManager")?.remove();
+  document.getElementById(ACTION_ID)?.remove();
   if (commandSet) {
-    const cmd = xulEl("command", { id: "cmd_zenGlanceRegexManager" });
+    const cmd = xulEl("command", { id: ACTION_ID });
     cmd.addEventListener("command", () => {
       openManagerDialog().catch(console.error);
     });
@@ -358,17 +428,7 @@ function setupCommandsAndMenus() {
     onCleanup(() => cmd.remove());
   }
 
-  const keyset = document.getElementById("mainKeyset");
-  document.getElementById("zen-glance-regex-key")?.remove();
-  if (keyset) {
-    const key = xulEl("key", {
-      id: "zen-glance-regex-key",
-      command: "cmd_zenGlanceRegexManager",
-      "data-l10n-id": "zen-glance-regex-command",
-    });
-    keyset.append(key);
-    onCleanup(() => key.remove());
-  }
+  registerGlobalAction();
 
   const toolsPopup = document.getElementById("menu_ToolsPopup");
   document.getElementById("zen-glance-regex-tools-item")?.remove();
@@ -376,8 +436,7 @@ function setupCommandsAndMenus() {
     const item = xulEl("menuitem", {
       id: "zen-glance-regex-tools-item",
       "data-l10n-id": "zen-glance-regex-tools-menu",
-      command: "cmd_zenGlanceRegexManager",
-      key: "zen-glance-regex-key",
+      command: ACTION_ID,
     });
     const devToolsSep = document.getElementById("devToolsSeparator");
     if (devToolsSep?.parentNode === toolsPopup) {
@@ -393,6 +452,12 @@ async function init() {
   if (tornDown) {
     return;
   }
+  if (GlanceRegexStore.apiVersion !== EXPECTED_API_VERSION) {
+    console.warn(
+      `Zen Glance Regex Replace: module API mismatch (got ${GlanceRegexStore.apiVersion}, expected ${EXPECTED_API_VERSION}). Restart Zen Browser to finish updating.`
+    );
+  }
+
   document.l10n?.addResourceIds([
     { path: "zen-glance-regex.ftl", optional: true },
   ]);

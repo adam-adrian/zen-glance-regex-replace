@@ -14,8 +14,9 @@
     "productivity"
   ],
   "preferences": "preferences.json",
+  "supportsUnload": true,
   "createdAt": "2026-12-21",
-  "updatedAt": "2026-12-21T06:25:00Z",
+  "updatedAt": "2026-12-21T06:48:00Z",
   "scripts": {
     "src/JS/zen-glance-regex.uc.mjs": {
       "include": [

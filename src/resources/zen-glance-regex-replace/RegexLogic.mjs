@@ -3,24 +3,18 @@
  */
 
 export const MAX_RULES = 200;
-export const MAX_URL_LENGTH = 32768;
+export const MAX_URL_LENGTH = 4096;
+export const MAX_PATTERN_LENGTH = 512;
 export const ALLOWED_FLAGS = ["i", "g", "m", "s", "u"];
 
-const BLOCKED_SCHEMES = new Set([
-  "javascript:",
-  "data:",
-  "vbscript:",
-  "file:",
-  "chrome:",
-  "resource:",
-  "about:",
-]);
+const HTTP_PROTOCOLS = new Set(["http:", "https:"]);
+const EXTENDED_ALLOWED_PROTOCOLS = new Set(["http:", "https:", "about:", "ftp:"]);
 
 export const RULE_PRESETS = [
   {
     id: "youtube-embed",
-    name: "YouTube Watch -> Embed (nocookie)",
-    pattern: "^https?://(?:www\\.)?(?:youtube\\.com/watch\\?(?:[^#]*&)?v=|youtu\\.be/)([A-Za-z0-9_-]{11})(?:[?&#].*)?$",
+    name: "YouTube Watch / Shorts -> Embed (nocookie)",
+    pattern: "^https?://(?:www\\.|m\\.)?(?:youtube\\.com/(?:watch\\?(?:[^#]*&)?v=|shorts/)|youtu\\.be/)([A-Za-z0-9_-]{11})(?:[?&#].*)?$",
     replacement: "https://www.youtube-nocookie.com/embed/$1",
     flags: "i",
     enabled: true,
@@ -87,6 +81,98 @@ export function sanitizeFlags(rawFlags) {
     }
   }
   return ALLOWED_FLAGS.filter(flag => present.has(flag)).join("");
+}
+
+/**
+ * Detect nested unbounded quantifiers (e.g. `(a+)+`, `(.*)*`, `([a-z]+){2,}`)
+ * that can trigger catastrophic backtracking on long URLs.
+ *
+ * @param {string} pattern
+ * @returns {boolean}
+ */
+export function hasUnsafeNestedQuantifier(pattern) {
+  if (typeof pattern !== "string" || !pattern) {
+    return false;
+  }
+
+  const stack = [];
+  let inCharClass = false;
+  let escaped = false;
+
+  const readQuantifier = idx => {
+    const ch = pattern[idx];
+    if (ch === "*" || ch === "+") {
+      const lazy = pattern[idx + 1] === "?" ? 1 : 0;
+      return { end: idx + 1 + lazy, unbounded: true };
+    }
+    if (ch === "?") {
+      const lazy = pattern[idx + 1] === "?" ? 1 : 0;
+      return { end: idx + 1 + lazy, unbounded: false };
+    }
+    if (ch === "{") {
+      const rest = pattern.slice(idx);
+      const match = /^\{(\d+)(?:,(\d*))?\}\??/.exec(rest);
+      if (match) {
+        const min = Number(match[1]);
+        const max = match[2] === undefined ? min : match[2] === "" ? Infinity : Number(match[2]);
+        return {
+          end: idx + match[0].length,
+          unbounded: max === Infinity || max > 1,
+        };
+      }
+    }
+    return null;
+  };
+
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (ch === "\\") {
+      escaped = true;
+      continue;
+    }
+    if (inCharClass) {
+      if (ch === "]") {
+        inCharClass = false;
+      }
+      continue;
+    }
+    if (ch === "[") {
+      inCharClass = true;
+      continue;
+    }
+    if (ch === "(") {
+      stack.push({ hasUnboundedInner: false });
+      continue;
+    }
+    if (ch === ")") {
+      const frame = stack.pop();
+      const quant = readQuantifier(i + 1);
+      if (frame && quant) {
+        if (frame.hasUnboundedInner && quant.unbounded) {
+          return true;
+        }
+        if (stack.length > 0 && (frame.hasUnboundedInner || quant.unbounded)) {
+          stack[stack.length - 1].hasUnboundedInner = true;
+        }
+        i = quant.end - 1;
+      } else if (frame && stack.length > 0 && frame.hasUnboundedInner) {
+        stack[stack.length - 1].hasUnboundedInner = true;
+      }
+      continue;
+    }
+    const quant = readQuantifier(i);
+    if (quant) {
+      if (quant.unbounded && stack.length > 0) {
+        stack[stack.length - 1].hasUnboundedInner = true;
+      }
+      i = quant.end - 1;
+    }
+  }
+  return false;
 }
 
 /**
@@ -157,6 +243,18 @@ export function compileRule(rule) {
   if (!rule || typeof rule.pattern !== "string" || rule.pattern.length === 0) {
     return { ok: false, error: "Pattern cannot be empty." };
   }
+  if (rule.pattern.length > MAX_PATTERN_LENGTH) {
+    return {
+      ok: false,
+      error: `Pattern exceeds maximum length (${MAX_PATTERN_LENGTH} chars).`,
+    };
+  }
+  if (hasUnsafeNestedQuantifier(rule.pattern)) {
+    return {
+      ok: false,
+      error: "Nested quantifiers on a group (e.g. (a+)+) are blocked to prevent browser freezes.",
+    };
+  }
   const flags = sanitizeFlags(rule.flags);
   try {
     const regex = new RegExp(rule.pattern, flags);
@@ -192,7 +290,7 @@ export function compileRules(rules) {
 }
 
 /**
- * Validate a candidate URL before handing it to Zen Glance.
+ * Validate a candidate URL against an explicit scheme allowlist before handing it to Zen Glance.
  *
  * @param {unknown} url
  * @param {{ onlyHttp?: boolean }} [options]
@@ -203,7 +301,7 @@ export function validateUrl(url, { onlyHttp = true } = {}) {
     return { ok: false, reason: "Result URL is empty." };
   }
   if (url.length > MAX_URL_LENGTH) {
-    return { ok: false, reason: "Result URL exceeds maximum length." };
+    return { ok: false, reason: `Result URL exceeds maximum length (${MAX_URL_LENGTH} chars).` };
   }
   let parsed;
   try {
@@ -212,12 +310,14 @@ export function validateUrl(url, { onlyHttp = true } = {}) {
     return { ok: false, reason: "Result is not a valid URL." };
   }
   const protocol = parsed.protocol.toLowerCase();
-  if (onlyHttp) {
-    if (protocol !== "http:" && protocol !== "https:") {
-      return { ok: false, reason: `Blocked scheme "${protocol}" (HTTP/HTTPS only).` };
-    }
-  } else if (BLOCKED_SCHEMES.has(protocol)) {
-    return { ok: false, reason: `Blocked unsafe scheme "${protocol}".` };
+  const allowed = onlyHttp ? HTTP_PROTOCOLS : EXTENDED_ALLOWED_PROTOCOLS;
+  if (!allowed.has(protocol)) {
+    return {
+      ok: false,
+      reason: onlyHttp
+        ? `Blocked scheme "${protocol}" (HTTP/HTTPS only).`
+        : `Scheme "${protocol}" is not in the allowed list.`,
+    };
   }
   return { ok: true, url: parsed.href };
 }
@@ -365,7 +465,6 @@ export function importRulesJson(jsonText) {
       if (!r || typeof r !== "object") {
         return null;
       }
-      // Give imported rules fresh IDs if missing or duplicate.
       return { ...r, id: typeof r.id === "string" && r.id.trim() ? r.id : createRuleId() };
     })
   );

@@ -15,6 +15,7 @@ ChromeUtils.defineESModuleGetters(lazy, {
   AsyncShutdown: "resource://gre/modules/AsyncShutdown.sys.mjs",
 });
 
+const API_VERSION = 1;
 const FILE_NAME = "zen-glance-regex.json";
 const FILE_VERSION = 1;
 const PREF_BRANCH = "zen.glance-regex.";
@@ -30,6 +31,7 @@ class GlanceRegexStoreImpl {
   #path = PathUtils.join(PathUtils.profileDir, FILE_NAME);
   #loaded = null;
   #dirty = false;
+  #pendingSnapshot = null;
   #queue = Promise.resolve();
   #shuttingDown = false;
 
@@ -38,6 +40,10 @@ class GlanceRegexStoreImpl {
     this.#registerShutdownBlocker();
     Services.obs.addObserver(this, "quit-application-granted");
     Services.prefs.addObserver(PREF_BRANCH, this);
+  }
+
+  get apiVersion() {
+    return API_VERSION;
   }
 
   get resourceURL() {
@@ -112,7 +118,7 @@ class GlanceRegexStoreImpl {
         async () => {
           await this.#queue;
           if (this.#dirty) {
-            await this.#save(this.rules).catch(console.error);
+            await this.#save(this.#pendingSnapshot ?? this.rules).catch(console.error);
           }
         }
       );
@@ -133,13 +139,13 @@ class GlanceRegexStoreImpl {
       return;
     }
     if (topic === "nsPref:changed" && typeof data === "string" && data.startsWith(PREF_BRANCH)) {
-      this.#notify("prefs");
+      this.#notify({ reason: "prefs", sourceId: null });
     }
   }
 
-  #notify(reason = "rules") {
+  #notify(payload) {
     try {
-      Services.obs.notifyObservers(null, CHANGED_TOPIC, reason);
+      Services.obs.notifyObservers(null, CHANGED_TOPIC, JSON.stringify(payload));
     } catch (e) {
       console.error("Zen Glance Regex Replace: notify failed", e);
     }
@@ -167,7 +173,14 @@ class GlanceRegexStoreImpl {
       }
     } catch (e) {
       if (!DOMException.isInstance(e) || e.name !== "NotFoundError") {
-        console.error("Zen Glance Regex Replace: failed to read rules file", e);
+        console.error("Zen Glance Regex Replace: failed to read rules file, backing up", e);
+        const backupPath = `${this.#path}.corrupt-${Date.now()}`;
+        try {
+          await IOUtils.move(this.#path, backupPath);
+          console.warn(`Zen Glance Regex Replace: backed up corrupt file to ${backupPath}`);
+        } catch (moveErr) {
+          console.error("Zen Glance Regex Replace: failed to back up corrupt file", moveErr);
+        }
       }
       this.rules = [];
     }
@@ -184,13 +197,15 @@ class GlanceRegexStoreImpl {
       tmpPath: `${this.#path}.tmp`,
     });
     this.#dirty = false;
+    this.#pendingSnapshot = null;
   }
 
   #enqueueSave(rulesSnapshot) {
+    this.#dirty = true;
+    this.#pendingSnapshot = rulesSnapshot;
     if (this.#shuttingDown) {
       return Promise.resolve();
     }
-    this.#dirty = true;
     const task = this.#queue
       .catch(() => {})
       .then(() => this.#save(rulesSnapshot));
@@ -202,14 +217,15 @@ class GlanceRegexStoreImpl {
    * Replace the current rule list, recompile, persist, and broadcast to all windows.
    *
    * @param {object[]} nextRules
+   * @param {string|null} [sourceId=null] - Origin UI instance ID
    * @returns {Promise<object[]>}
    */
-  async setRules(nextRules) {
+  async setRules(nextRules, sourceId = null) {
     await this.load();
     const normalized = normalizeRules(nextRules);
     this.rules = normalized;
     this.#compiled = compileRules(normalized);
-    this.#notify("rules");
+    this.#notify({ reason: "rules", sourceId });
     await this.#enqueueSave(normalized);
     return this.rules;
   }
